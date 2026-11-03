@@ -1,0 +1,143 @@
+import os
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi import Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from app.api.extraction import router as extraction_router
+from app.api.optimization import router as optimization_router
+from app.api.semesters import router as semester_router
+from app.domain.models import OptimizationRequest, OptimizationResponse
+from app.domain.optimizer import optimize
+from app.db.session import SessionLocal
+from app.rate_limit import rate_limiter
+
+
+if os.getenv("SENTRY_DSN"):
+    import sentry_sdk
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
+
+    sentry_sdk.init(
+        dsn=os.environ["SENTRY_DSN"],
+        environment=os.getenv("HOMEBOUND_ENV", "development"),
+        send_default_pii=False,
+        max_request_body_size="never",
+        traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.05")),
+        integrations=[FastApiIntegration(), SqlalchemyIntegration()],
+    )
+
+def validate_production_configuration() -> None:
+    if os.getenv("HOMEBOUND_ENV", "development").lower() != "production":
+        return
+    required = (
+        "DATABASE_URL",
+        "REDIS_URL",
+        "SUPABASE_URL",
+        "SUPABASE_ANON_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_STORAGE_BUCKET",
+        "HOMEBOUND_FRONTEND_ORIGINS",
+        "HOMEBOUND_CLIENT_IP_HEADER",
+    )
+    missing = [name for name in required if not os.getenv(name)]
+    if missing:
+        raise RuntimeError("Missing required production configuration: " + ", ".join(missing))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    validate_production_configuration()
+    yield
+
+
+app = FastAPI(
+    title="Homebound API",
+    description="Academic schedule and travel-window planning API.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+logger = logging.getLogger("homebound.api")
+
+allowed_frontend_origins = [
+    item.strip() for item in os.getenv("HOMEBOUND_FRONTEND_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if item.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_frontend_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
+@app.middleware("http")
+async def production_headers_and_rate_limits(request: Request, call_next):
+    try:
+        retry_after = await asyncio.to_thread(rate_limiter.check, request)
+    except Exception as exc:
+        logger.error("Shared rate limiting backend unavailable")
+        if os.getenv("SENTRY_DSN"):
+            import sentry_sdk
+
+            sentry_sdk.capture_exception(exc)
+        return JSONResponse(
+            {"detail": "Request protection is temporarily unavailable. Please retry shortly."},
+            status_code=503,
+            headers={"Retry-After": "5", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"},
+        )
+    if retry_after is not None:
+        return JSONResponse({"detail": "Too many requests. Please wait and retry."}, status_code=429, headers={"Retry-After": str(retry_after)})
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if os.getenv("HOMEBOUND_ENV", "development").lower() == "production":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+app.include_router(extraction_router)
+app.include_router(optimization_router)
+app.include_router(semester_router)
+
+
+@app.get("/api/health", tags=["system"])
+def health() -> dict[str, str]:
+    """Report that the API process is ready."""
+    return {"status": "ok", "service": "homebound-api"}
+
+
+@app.get("/api/ready", tags=["system"])
+def readiness() -> dict[str, str]:
+    """Check database connectivity for deployment readiness probes."""
+    session = SessionLocal()
+    try:
+        session.execute(text("SELECT 1"))
+    finally:
+        session.close()
+    try:
+        if not rate_limiter.ready():
+            raise HTTPException(status_code=503, detail="Shared rate limiting backend is unavailable.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Shared rate limiting readiness check failed")
+        if os.getenv("SENTRY_DSN"):
+            import sentry_sdk
+
+            sentry_sdk.capture_exception(exc)
+        raise HTTPException(status_code=503, detail="Shared rate limiting backend is unavailable.") from exc
+    return {"status": "ready", "database": "ok"}
+
+
+@app.post("/api/optimize", response_model=OptimizationResponse, tags=["optimization"])
+def optimize_schedule(request: OptimizationRequest) -> OptimizationResponse:
+    """Rank academic-calendar travel windows for a supplied semester."""
+    return optimize(request)

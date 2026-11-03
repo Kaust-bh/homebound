@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from typing import Optional
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.domain.models import AcademicEvent, AcademicSession, EventType, MissedSession, Recommendation, ScheduleOverride, TripPreferences
+
+
+class SemesterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> SemesterCreate:
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class SemesterUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+
+class UploadedDocumentSummary(BaseModel):
+    id: str
+    file_name: str
+    document_kind: str
+    content_type: str
+    size_bytes: int
+    created_at: datetime
+    extraction_status: Optional[str] = None
+
+
+class SemesterSummary(BaseModel):
+    id: str
+    name: str
+    start_date: date
+    end_date: date
+    timetable_version: Optional[int] = None
+    calendar_verified_at: Optional[datetime] = None
+    academic_data_revision: int = 1
+    created_at: datetime
+    updated_at: datetime
+
+
+class SemesterDetail(SemesterSummary):
+    sessions: list[AcademicSession] = Field(default_factory=list)
+    events: list[AcademicEvent] = Field(default_factory=list)
+    documents: list[UploadedDocumentSummary] = Field(default_factory=list)
+
+
+class ScheduleOverridesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    overrides: list[ScheduleOverride]
+
+
+class AcademicEventCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=240)
+    event_type: EventType
+    start_date: date
+    end_date: date
+    start_time: time | None = None
+    end_time: time | None = None
+    description: str | None = Field(default=None, max_length=2000)
+    session_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_event(self) -> AcademicEventCreate:
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if (self.start_time is None) != (self.end_time is None):
+            raise ValueError("start_time and end_time must be provided together")
+        if self.start_time is not None and self.start_time >= self.end_time:
+            raise ValueError("end_time must be later than start_time")
+        return self
+
+
+class OptimizeSavedSemesterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preferences: TripPreferences
+
+
+class SavedRecommendation(Recommendation):
+    id: str
+    rank: int
+    is_saved: bool
+    missed_sessions: list[MissedSession] = Field(default_factory=list)
+
+
+class OptimizationRunSummary(BaseModel):
+    id: str
+    semester_id: str
+    timetable_version_id: str
+    timetable_version_number: int
+    created_at: datetime
+    preferences: TripPreferences
+    recommendation_count: int
+    saved_recommendation_count: int
+    windows_evaluated: int
+    windows_rejected: int
+    academic_data_revision: int
+    is_outdated: bool
+
+
+class OptimizationRunDetail(OptimizationRunSummary):
+    calendar_extraction_id: str | None = None
+    optimizer_version: str
+    input_snapshot: dict
+    recommendations: list[SavedRecommendation] = Field(default_factory=list)
+
+
+class SaveRecommendationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_saved: bool

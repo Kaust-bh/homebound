@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+from datetime import date as Date, time
+from enum import Enum
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class SessionType(str, Enum):
+    LECTURE = "lecture"
+    TUTORIAL = "tutorial"
+    PRACTICAL = "practical"
+    QUIZ = "quiz"
+    ASSIGNMENT = "assignment"
+    EXAMINATION = "examination"
+
+
+class EventType(str, Enum):
+    HOLIDAY = "holiday"
+    QUIZ = "quiz"
+    ASSIGNMENT = "assignment"
+    EXAMINATION = "examination"
+    OTHER = "other"
+
+
+class Weekday(str, Enum):
+    MONDAY = "monday"
+    TUESDAY = "tuesday"
+    WEDNESDAY = "wednesday"
+    THURSDAY = "thursday"
+    FRIDAY = "friday"
+    SATURDAY = "saturday"
+    SUNDAY = "sunday"
+
+    @property
+    def index(self) -> int:
+        return list(Weekday).index(self)
+
+
+class AcademicSession(BaseModel):
+    """A weekly recurring or date-specific class/assessment occurrence template."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    subject: str = Field(min_length=1)
+    subject_code: Optional[str] = None
+    session_type: SessionType
+    start_time: time
+    end_time: time
+    day: Optional[Weekday] = None
+    date: Optional[Date] = None
+    room: Optional[str] = None
+    faculty: Optional[str] = None
+    batch: Optional[str] = None
+    weeks: Optional[list[int]] = None
+    week_offset: Optional[Literal[0, 1]] = None
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> AcademicSession:
+        if self.start_time >= self.end_time:
+            raise ValueError("end_time must be later than start_time")
+        if (self.day is None) == (self.date is None):
+            raise ValueError("provide exactly one of day (recurring) or date (date-specific)")
+        if self.weeks is not None and any(week < 0 for week in self.weeks):
+            raise ValueError("weeks must contain non-negative semester week indexes")
+        if self.weeks is not None and self.day is None:
+            raise ValueError("weeks only applies to recurring sessions")
+        if self.week_offset is not None and self.day is None:
+            raise ValueError("week_offset only applies to recurring sessions")
+        return self
+
+
+class AcademicEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    event_type: EventType
+    session_id: Optional[str] = None
+    start_date: Date
+    end_date: Date
+    start_time: Optional[time] = None
+    end_time: Optional[time] = None
+    description: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_event(self) -> AcademicEvent:
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if (self.start_time is None) != (self.end_time is None):
+            raise ValueError("start_time and end_time must be provided together")
+        if self.start_time is not None and self.start_time >= self.end_time:
+            raise ValueError("end_time must be later than start_time")
+        return self
+
+
+class Semester(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    start_date: Date
+    end_date: Date
+    sessions: list[AcademicSession] = Field(default_factory=list)
+    events: list[AcademicEvent] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> Semester:
+        if self.end_date < self.start_date:
+            raise ValueError("semester end_date must be on or after start_date")
+        session_ids = [session.id for session in self.sessions]
+        event_ids = [event.id for event in self.events]
+        if len(session_ids) != len(set(session_ids)):
+            raise ValueError("session ids must be unique within a semester")
+        if len(event_ids) != len(set(event_ids)):
+            raise ValueError("event ids must be unique within a semester")
+        return self
+
+
+class OverrideAction(str, Enum):
+    CANCEL = "cancel"
+    ADD = "add"
+    REPLACE = "replace"
+
+
+class ScheduleOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: Date
+    action: OverrideAction
+    session_id: Optional[str] = None
+    replacement: Optional[AcademicSession] = None
+
+    @model_validator(mode="after")
+    def validate_override(self) -> ScheduleOverride:
+        if self.action == OverrideAction.ADD:
+            if self.session_id is not None or self.replacement is None:
+                raise ValueError("add override requires replacement and no session_id")
+        elif self.action == OverrideAction.CANCEL:
+            if not self.session_id or self.replacement is not None:
+                raise ValueError("cancel override requires session_id and no replacement")
+        elif not self.session_id or self.replacement is None:
+            raise ValueError("replace override requires session_id and replacement")
+        if self.replacement and self.replacement.date != self.date:
+            raise ValueError("replacement session date must match override date")
+        return self
+
+
+class TripPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    duration_days: int = Field(ge=2, le=21)
+    earliest_departure: Date
+    latest_return: Date
+    excluded_dates: list[Date] = Field(default_factory=list)
+    block_on_exams: bool = True
+    max_results: int = Field(default=5, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def validate_window(self) -> TripPreferences:
+        if self.latest_return < self.earliest_departure:
+            raise ValueError("latest_return must be on or after earliest_departure")
+        return self
+
+
+class MissedSession(BaseModel):
+    date: Date
+    session_id: str
+    subject: str
+    subject_code: Optional[str] = None
+    session_type: SessionType
+    start_time: time
+    end_time: time
+    weight: float = Field(ge=0)
+
+
+class Recommendation(BaseModel):
+    departure_date: Date
+    return_date: Date
+    duration_days: int = Field(ge=2, le=21)
+    missed_sessions: list[MissedSession]
+    missed_lectures: int = Field(ge=0)
+    missed_tutorials: int = Field(ge=0)
+    missed_practicals: int = Field(ge=0)
+    missed_assessments: int = Field(ge=0)
+    weighted_penalty: float = Field(ge=0)
+    hard_constraint_conflicts: list[str] = Field(default_factory=list)
+    eligible: bool
+    explanation: str
+
+
+class OptimizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    semester: Semester
+    preferences: TripPreferences
+    overrides: list[ScheduleOverride] = Field(default_factory=list)
+    weights: dict[SessionType, float] = Field(default_factory=lambda: {
+        SessionType.LECTURE: 1.0,
+        SessionType.TUTORIAL: 1.0,
+        SessionType.PRACTICAL: 3.0,
+        SessionType.QUIZ: 5.0,
+        SessionType.ASSIGNMENT: 5.0,
+        SessionType.EXAMINATION: 10.0,
+    })
+
+    @field_validator("weights", mode="before")
+    @classmethod
+    def merge_default_weights(cls, value: object) -> object:
+        defaults: dict[SessionType, float] = {
+            SessionType.LECTURE: 1.0,
+            SessionType.TUTORIAL: 1.0,
+            SessionType.PRACTICAL: 3.0,
+            SessionType.QUIZ: 5.0,
+            SessionType.ASSIGNMENT: 5.0,
+            SessionType.EXAMINATION: 10.0,
+        }
+        if value is None:
+            return defaults
+        if not isinstance(value, dict):
+            return value
+        defaults.update(value)
+        return defaults
+
+    @model_validator(mode="after")
+    def validate_weights(self) -> OptimizationRequest:
+        if any(value < 0 for value in self.weights.values()):
+            raise ValueError("weights must be non-negative")
+        return self
+
+
+class OptimizationResponse(BaseModel):
+    recommendations: list[Recommendation]
+    windows_evaluated: int = Field(ge=0)
+    windows_rejected: int = Field(ge=0)

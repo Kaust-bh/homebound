@@ -30,3 +30,19 @@ build/
 
 # Secrets and local databases
 *.db
+.private_uploads/
+
+# Test and generated files
+coverage/
+*.log
+.DS_Store
+
+# Playwright
+playwright-report/
+test-results/
+
+*.egg-info/
+*.tsbuildinfo
+# Generated metadata and TypeScript build cache
+*.egg-info/
+*.tsbuildinfo
