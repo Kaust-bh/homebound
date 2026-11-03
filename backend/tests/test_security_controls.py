@@ -83,6 +83,45 @@ def test_production_requires_shared_rate_limit_backend(monkeypatch) -> None:
         ProcessRateLimiter()
 
 
+def test_redis_ready_catches_ping_exceptions_and_returns_false() -> None:
+    class FailingPingRedis:
+        def ping(self) -> bool:
+            raise ConnectionError("Connection refused by synthetic mock")
+
+    limiter = ProcessRateLimiter(redis_client=FailingPingRedis())
+    assert limiter.ready() is False
+
+
+def test_redis_url_normalization_tls_and_connection_options(monkeypatch) -> None:
+    captured_urls: list[str] = []
+    captured_kwargs: list[dict] = []
+
+    class FakeRedisFactory:
+        @classmethod
+        def from_url(cls, url: str, **kwargs):
+            captured_urls.append(url)
+            captured_kwargs.append(kwargs)
+            return SharedFakeRedis()
+
+    monkeypatch.setattr("redis.Redis.from_url", FakeRedisFactory.from_url)
+
+    # Whitespace and quotes stripping + Upstash TLS auto-upgrade
+    monkeypatch.setenv("REDIS_URL", "  'redis://default:synthetic-token@global-upstash.upstash.io:6379' \n")
+    ProcessRateLimiter()
+    assert captured_urls[-1] == "rediss://default:synthetic-token@global-upstash.upstash.io:6379"
+    assert captured_kwargs[-1]["socket_connect_timeout"] >= 5
+    assert captured_kwargs[-1]["socket_timeout"] >= 5
+    assert captured_kwargs[-1]["socket_keepalive"] is True
+    assert captured_kwargs[-1]["health_check_interval"] == 30
+    assert captured_kwargs[-1]["retry_on_timeout"] is True
+
+    # Explicit REDIS_SSL env var upgrade
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379")
+    monkeypatch.setenv("REDIS_SSL", "true")
+    ProcessRateLimiter()
+    assert captured_urls[-1] == "rediss://localhost:6379"
+
+
 @pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"), reason="Set TEST_REDIS_URL to a disposable Redis/Valkey instance")
 def test_live_redis_rate_limit_is_shared_across_worker_instances() -> None:
     from redis import Redis

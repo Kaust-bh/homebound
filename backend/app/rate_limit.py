@@ -52,17 +52,34 @@ class ProcessRateLimiter:
         self._upload = Limit(int(os.getenv("HOMEBOUND_UPLOAD_RATE_LIMIT", "8")), 600)
         self._optimization = Limit(int(os.getenv("HOMEBOUND_OPTIMIZE_RATE_LIMIT", "20")), 60)
         self._redis = redis_client
-        redis_url = os.getenv("REDIS_URL", "")
+        redis_url = os.getenv("REDIS_URL", "").strip().strip("'\"")
         if self._redis is None and redis_url:
             from redis import Redis
 
-            self._redis = Redis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_connect_timeout=2,
-                socket_timeout=2,
-                max_connections=int(os.getenv("REDIS_MAX_CONNECTIONS", "20")),
-            )
+            if redis_url.startswith("redis://") and "upstash.io" in redis_url:
+                redis_url = "rediss://" + redis_url[len("redis://"):]
+            elif os.getenv("REDIS_SSL", "").strip().lower() in ("true", "1") and redis_url.startswith("redis://"):
+                redis_url = "rediss://" + redis_url[len("redis://"):]
+
+            connect_timeout = int(os.getenv("REDIS_CONNECT_TIMEOUT", "5"))
+            socket_timeout = int(os.getenv("REDIS_SOCKET_TIMEOUT", "5"))
+            max_connections = int(os.getenv("REDIS_MAX_CONNECTIONS", "20"))
+            health_check = int(os.getenv("REDIS_HEALTH_CHECK_INTERVAL", "30"))
+
+            redis_kwargs: dict[str, object] = {
+                "decode_responses": True,
+                "socket_connect_timeout": connect_timeout,
+                "socket_timeout": socket_timeout,
+                "socket_keepalive": True,
+                "health_check_interval": health_check,
+                "retry_on_timeout": True,
+                "max_connections": max_connections,
+            }
+            ssl_cert_reqs = os.getenv("REDIS_SSL_CERT_REQS")
+            if ssl_cert_reqs:
+                redis_kwargs["ssl_cert_reqs"] = ssl_cert_reqs.strip().lower()
+
+            self._redis = Redis.from_url(redis_url, **redis_kwargs)
         self._production = os.getenv("HOMEBOUND_ENV", "development").lower() == "production"
         if self._production and self._redis is None:
             raise RuntimeError("REDIS_URL is required in production for shared rate limiting.")
@@ -124,7 +141,12 @@ class ProcessRateLimiter:
         return None
 
     def ready(self) -> bool:
-        return self._redis is None or bool(self._redis.ping())
+        if self._redis is None:
+            return True
+        try:
+            return bool(self._redis.ping())
+        except Exception:
+            return False
 
 
 rate_limiter = ProcessRateLimiter()
