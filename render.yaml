@@ -7,7 +7,6 @@ services:
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     healthCheckPath: /api/ready
-    preDeployCommand: alembic upgrade head
     autoDeployTrigger: checksPass
     envVars:
       - key: HOMEBOUND_ENV
