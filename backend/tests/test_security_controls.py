@@ -309,19 +309,15 @@ def test_x_forwarded_for_client_ip_validation(monkeypatch) -> None:
         limiter.check(request())
 
     # Malformed IP values rejected
-    for malformed in [b"not-an-ip", b"203.0.113.999", b"198.51.100.24:8080", b"", b"   "]:
+    for malformed in [b"not-an-ip", b"203.0.113.999", b"198.51.100.24:8080", b"", b"   ", b",", b", 203.0.113.1"]:
         with pytest.raises(RuntimeError, match="invalid"):
             limiter.check(request(headers=[(b"x-forwarded-for", malformed)]))
 
-    # Comma-separated X-Forwarded-For chains rejected without guessing
-    for chain in [
-        b"203.0.113.195, 70.41.3.18",
-        b"203.0.113.195,70.41.3.18",
-        b"2001:db8::1, 203.0.113.1",
-        b",",
-    ]:
-        with pytest.raises(RuntimeError, match="invalid"):
-            limiter.check(request(headers=[(b"x-forwarded-for", chain)]))
+    # Comma-separated proxy chains safely extract and validate the leading client IP
+    limiter_chain = ProcessRateLimiter(redis_client=store)
+    limiter_chain._generic = Limit(1, 10)
+    assert limiter_chain.check(request(headers=[(b"x-forwarded-for", b"198.51.100.55, 70.41.3.18")])) is None
+    assert limiter_chain.check(request(headers=[(b"x-forwarded-for", b"198.51.100.55, 172.71.0.1")])) is not None
 
     # Local development behavior unchanged (missing header falls back to request.client.host)
     monkeypatch.setenv("HOMEBOUND_ENV", "development")

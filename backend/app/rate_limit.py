@@ -126,10 +126,15 @@ class ProcessRateLimiter:
                     raise RuntimeError("Trusted client IP header is missing.")
             else:
                 raw_ip = header_ip.strip()
-                if not raw_ip or "," in raw_ip:
+                if not raw_ip:
+                    raise RuntimeError("Trusted client IP header is invalid.")
+                # Render and standard proxies forward a comma-separated chain (<client_ip>, <proxy_ip>).
+                # Extract and validate the leading client IP.
+                client_candidate = raw_ip.split(",")[0].strip()
+                if not client_candidate:
                     raise RuntimeError("Trusted client IP header is invalid.")
                 try:
-                    peer = str(ipaddress.ip_address(raw_ip))
+                    peer = str(ipaddress.ip_address(client_candidate))
                 except ValueError as exc:
                     raise RuntimeError("Trusted client IP header is invalid.") from exc
 
