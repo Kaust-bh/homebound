@@ -3,6 +3,7 @@
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CalendarDays, Check, FileSpreadsheet, FileText, LoaderCircle, UploadCloud } from "lucide-react";
 import Link from "next/link";
+import { AiTimetableHelper } from "@/components/AiTimetableHelper";
 import { ExtractionKind, ExtractionRecord } from "@/lib/extraction";
 import { supabase } from "@/lib/supabase";
 
@@ -24,8 +25,12 @@ export default function UploadPage() {
     if (query.get("kind") === "calendar" || query.get("kind") === "timetable") setKind(query.get("kind") as ExtractionKind);
     supabase.auth.getSession().then(({ data }) => {
       setAuthReady(true);
-      if (!data.session) window.location.assign("/login");
-      else if (!currentSemesterId) window.location.assign("/dashboard");
+      if (!data.session) {
+        if (currentSemesterId) window.location.assign("/login");
+        else window.location.assign("/#planner");
+      } else if (!currentSemesterId) {
+        window.location.assign("/dashboard");
+      }
     });
   }, []);
 
@@ -96,6 +101,12 @@ export default function UploadPage() {
             {kind === "calendar" && <Check className="ml-auto text-forest" size={18} />}
           </button>
         </div>
+
+        {kind === "timetable" && (
+          <div className="mt-6">
+            <AiTimetableHelper />
+          </div>
+        )}
 
         <div className="mt-5 rounded-2xl border border-ink/10 bg-white p-4 sm:p-6">
           <div onDrop={onDrop} onDragOver={(event) => event.preventDefault()} onClick={() => input.current?.click()} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") input.current?.click(); }} className="flex min-h-56 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-ink/20 bg-paper/75 px-5 text-center transition hover:border-forest/50 hover:bg-paper">

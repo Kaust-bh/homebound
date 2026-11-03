@@ -21,7 +21,23 @@ class EventType(str, Enum):
     QUIZ = "quiz"
     ASSIGNMENT = "assignment"
     EXAMINATION = "examination"
+    TIMETABLE_OVERRIDE = "timetable_override"
+    EXAM_PERIOD = "exam_period"
+    FESTIVAL = "festival"
+    INSTRUCTIONAL_MILESTONE = "instructional_milestone"
+    ACADEMIC_DEADLINE = "academic_deadline"
+    ACADEMIC_MILESTONE = "academic_milestone"
     OTHER = "other"
+
+
+class StudentImpact(str, Enum):
+    NO_CLASSES_ALL_DAY = "no_classes_all_day"
+    SPECIAL_TIMETABLE = "special_timetable"
+    CANCEL_AFTER_CUTOFF = "cancel_after_cutoff"
+    NORMAL_TIMETABLE = "normal_timetable"
+    EXAM_CONSTRAINT = "exam_constraint"
+    TENTATIVE_EXAM_CONSTRAINT = "tentative_exam_constraint"
+    INFORMATIONAL = "informational"
 
 
 class Weekday(str, Enum):
@@ -84,6 +100,15 @@ class AcademicEvent(BaseModel):
     start_time: Optional[time] = None
     end_time: Optional[time] = None
     description: Optional[str] = None
+    student_impact: Optional[StudentImpact] = None
+    session_cutoff_time: Optional[time] = None
+    timetable_override: Optional[Weekday] = None
+    notes: Optional[str] = None
+    source: Optional[str] = None
+
+    @property
+    def is_tentative(self) -> bool:
+        return self.student_impact == StudentImpact.TENTATIVE_EXAM_CONSTRAINT
 
     @model_validator(mode="after")
     def validate_event(self) -> AcademicEvent:

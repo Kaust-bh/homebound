@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowRight, CalendarDays, CircleCheck, Clock3, Plane, ShieldCheck } from "lucide-react";
+import { AnonymousPlanner } from "@/components/AnonymousPlanner";
 
 const steps = [
   { number: "01", title: "Bring your schedule", detail: "Upload your timetable and academic calendar. You review every detail before it counts." },
@@ -15,22 +16,24 @@ export default function HomePage() {
           <span className="text-lg">homebound</span>
         </a>
         <nav className="hidden items-center gap-9 text-sm text-ink/65 md:flex" aria-label="Main navigation">
+          <a className="transition hover:text-ink" href="#planner">Find best dates</a>
           <a className="transition hover:text-ink" href="#how-it-works">How it works</a>
           <a className="transition hover:text-ink" href="#why-homebound">Why Homebound</a>
+          <a className="transition hover:text-ink" href="/login">Sign in</a>
         </nav>
-        <a href="/upload" className="rounded-full border border-ink/15 px-5 py-2.5 text-sm font-medium transition hover:border-forest hover:bg-white">Start planning <ArrowRight className="ml-1 inline" size={15} /></a>
+        <a href="#planner" className="rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1b3b2e]">Find best dates <ArrowRight className="ml-1 inline" size={15} /></a>
       </header>
 
-      <section id="top" className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-24 pt-14 lg:grid-cols-[1.05fr_.95fr] lg:px-10 lg:pb-32 lg:pt-20">
+      <section id="top" className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-16 pt-14 lg:grid-cols-[1.05fr_.95fr] lg:px-10 lg:pb-20 lg:pt-20">
         <div>
-          <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-forest/10 bg-white/70 px-3.5 py-2 text-xs font-medium text-forest"><span className="h-1.5 w-1.5 rounded-full bg-forest" /> A little more time where it matters</div>
+          <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-forest/10 bg-white/70 px-3.5 py-2 text-xs font-medium text-forest"><span className="h-1.5 w-1.5 rounded-full bg-forest" /> Anonymous-first travel planning for MIT Manipal</div>
           <h1 className="max-w-2xl text-6xl font-semibold leading-[.98] tracking-[-.06em] sm:text-7xl lg:text-[5.7rem]">Go home.<br /><span className="text-forest">Miss less.</span></h1>
-          <p className="mt-7 max-w-lg text-lg leading-8 text-ink/65">Your academic schedule is complicated enough. Find a better time to visit home without sacrificing unnecessary classes.</p>
+          <p className="mt-7 max-w-lg text-lg leading-8 text-ink/65">Find the best travel dates to visit home while missing the fewest classes and labs. No signup, account, or semester creation required.</p>
           <div className="mt-9 flex flex-wrap items-center gap-5">
-            <a id="get-started" href="/upload" className="rounded-full bg-forest px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1b3b2e]">Start with my schedule <ArrowRight className="ml-2 inline" size={16} /></a>
-            <span className="text-sm text-ink/70">Built for student life, wherever you study.</span>
+            <a id="get-started" href="#planner" className="rounded-full bg-forest px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1b3b2e]">Find my best dates <ArrowRight className="ml-2 inline" size={16} /></a>
+            <span className="text-sm text-ink/70">Built for MIT Manipal students.</span>
           </div>
-          <div className="mt-14 flex items-center gap-3 text-xs font-medium text-ink/70"><ShieldCheck size={16} className="text-forest/70" /> Your schedule stays yours. You verify it before planning.</div>
+          <div className="mt-14 flex items-center gap-3 text-xs font-medium text-ink/70"><ShieldCheck size={16} className="text-forest/70" /> Anonymous by design. Your schedule is never saved without your consent.</div>
         </div>
 
         <div className="relative mx-auto w-full max-w-[510px]">
@@ -56,6 +59,18 @@ export default function HomePage() {
             </div>
             <div className="absolute -bottom-5 -left-5 hidden items-center gap-3 rounded-2xl border border-ink/8 bg-white px-4 py-3 shadow-lg sm:flex"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#f1f2ff] text-[#6558ac]"><Clock3 size={17} /></span><span><span className="block text-xs font-semibold">More time, less guesswork</span><span className="mt-0.5 block text-[10px] text-ink/70">Your calendar, considered.</span></span></div>
           </div>
+        </div>
+      </section>
+
+      {/* Core Anonymous Planner Section */}
+      <section className="border-t border-ink/10 bg-paper py-12">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-xl mx-auto mb-8">
+            <p className="text-xs font-semibold uppercase tracking-[.16em] text-forest">Anonymous-First Travel Planner</p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">Plan your trip in seconds</h2>
+            <p className="mt-2 text-sm text-ink/70">Loaded with the current MIT Manipal academic calendar. Drop your timetable and let Homebound find the best dates.</p>
+          </div>
+          <AnonymousPlanner />
         </div>
       </section>
 

@@ -15,6 +15,7 @@ from app.domain.models import (
     ScheduleOverride,
     SessionType,
     Semester,
+    StudentImpact,
     Weekday,
 )
 
@@ -22,13 +23,33 @@ from app.domain.models import (
 def generate_occurrences(
     semester: Semester, overrides: Iterable[ScheduleOverride] = ()
 ) -> list[tuple[date, AcademicSession]]:
-    """Expand weekly sessions, then apply date-level changes and holidays."""
+    """Expand weekly sessions, then apply date-level changes, timetable overrides, cutoffs and holidays."""
+    # Build date-level timetable overrides and cutoff cancellations from semester events
+    date_overrides: dict[date, Weekday] = {}
+    cutoff_cancellations: dict[date, time] = {}
+
+    for event in semester.events:
+        for ev_day in _dates_between(event.start_date, event.end_date):
+            if event.timetable_override is not None:
+                override_val = event.timetable_override
+                if isinstance(override_val, str):
+                    override_val = Weekday(override_val.lower())
+                date_overrides[ev_day] = override_val
+            elif event.student_impact == StudentImpact.SPECIAL_TIMETABLE and event.notes:
+                for wd in Weekday:
+                    if wd.value in event.notes.lower():
+                        date_overrides[ev_day] = wd
+                        break
+
+            if event.student_impact == StudentImpact.CANCEL_AFTER_CUTOFF and event.session_cutoff_time is not None:
+                cutoff_cancellations[ev_day] = event.session_cutoff_time
+
     by_date: dict[date, dict[str, AcademicSession]] = {}
     total_days = (semester.end_date - semester.start_date).days
     for offset in range(total_days + 1):
         day = semester.start_date + timedelta(days=offset)
         week_index = offset // 7
-        weekday = Weekday(day.strftime("%A").lower())
+        weekday = date_overrides.get(day, Weekday(day.strftime("%A").lower()))
         for session in semester.sessions:
             if session.day is not None and session.day == weekday:
                 if session.weeks is not None and week_index not in session.weeks:
@@ -49,10 +70,22 @@ def generate_occurrences(
             assert override.replacement is not None
             scheduled[override.replacement.id] = override.replacement
 
+    # Apply afternoon / cutoff cancellations (e.g. Tech Tatva & Revels cancel sessions >= 13:00)
+    for cancel_day, cutoff in cutoff_cancellations.items():
+        if cancel_day in by_date:
+            to_remove = [
+                s_id for s_id, s in by_date[cancel_day].items()
+                if s.start_time >= cutoff
+            ]
+            for s_id in to_remove:
+                del by_date[cancel_day][s_id]
+
+    # Full-day holidays cancel all scheduled sessions
     holidays = {
         day
         for event in semester.events
         if event.event_type == EventType.HOLIDAY
+        or event.student_impact == StudentImpact.NO_CLASSES_ALL_DAY
         for day in _dates_between(event.start_date, event.end_date)
     }
     occurrences = [
@@ -71,7 +104,31 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
     first_start = max(prefs.earliest_departure, semester.start_date)
     last_return = min(prefs.latest_return, semester.end_date)
     occurrences = generate_occurrences(semester, request.overrides)
-    candidate_events = [event for event in semester.events if event.event_type != EventType.HOLIDAY]
+
+    # Filter candidate events that represent actual assessments or exam constraints
+    candidate_events: list[AcademicEvent] = []
+    for event in semester.events:
+        # Exclude holidays, timetable overrides, and festivals from candidate assessment events
+        if event.event_type in (
+            EventType.HOLIDAY,
+            EventType.TIMETABLE_OVERRIDE,
+            EventType.FESTIVAL,
+            EventType.INSTRUCTIONAL_MILESTONE,
+            EventType.ACADEMIC_DEADLINE,
+            EventType.ACADEMIC_MILESTONE,
+        ):
+            continue
+        if event.student_impact in (
+            StudentImpact.NO_CLASSES_ALL_DAY,
+            StudentImpact.SPECIAL_TIMETABLE,
+            StudentImpact.CANCEL_AFTER_CUTOFF,
+            StudentImpact.NORMAL_TIMETABLE,
+            StudentImpact.INFORMATIONAL,
+            StudentImpact.TENTATIVE_EXAM_CONSTRAINT,
+        ):
+            continue
+        candidate_events.append(event)
+
     ranked: list[Recommendation] = []
     evaluated = rejected = 0
 
@@ -108,10 +165,16 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
                 for item in missed
             ):
                 continue
-            session_type = _event_session_type(event.event_type)
-            if event.event_type == EventType.EXAMINATION and prefs.block_on_exams:
+
+            is_exam = (
+                event.event_type in (EventType.EXAMINATION, EventType.EXAM_PERIOD)
+                or event.student_impact == StudentImpact.EXAM_CONSTRAINT
+            )
+            if is_exam and prefs.block_on_exams:
                 event_conflicts.append(event.title)
                 continue
+
+            session_type = _event_session_type(event.event_type)
             # One event record represents one assessment, even when it spans multiple days.
             event_day = min(event_days)
             missed.append(MissedSession(
@@ -176,13 +239,13 @@ def _missed_session(day: date, session: AcademicSession, request: OptimizationRe
 
 
 def _event_session_type(event_type: EventType) -> SessionType:
-    return {
-        EventType.QUIZ: SessionType.QUIZ,
-        EventType.ASSIGNMENT: SessionType.ASSIGNMENT,
-        EventType.EXAMINATION: SessionType.EXAMINATION,
-        EventType.OTHER: SessionType.ASSIGNMENT,
-        EventType.HOLIDAY: SessionType.LECTURE,
-    }[event_type]
+    if event_type in (EventType.EXAMINATION, EventType.EXAM_PERIOD):
+        return SessionType.EXAMINATION
+    if event_type == EventType.QUIZ:
+        return SessionType.QUIZ
+    if event_type == EventType.ASSIGNMENT:
+        return SessionType.ASSIGNMENT
+    return SessionType.ASSIGNMENT
 
 
 def _counts(sessions: list[MissedSession]) -> dict[SessionType, int]:

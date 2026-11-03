@@ -67,6 +67,20 @@ test("student registers, verifies synthetic data, plans, saves and revisits hist
   const semesterId = new URL(page.url()).pathname.split("/").pop()!;
 
   await page.getByRole("link", { name: "Upload timetable" }).click();
+  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
+  await expect(page.getByText("Don't have a CSV? Use AI to convert your timetable.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "ChatGPT" })).toHaveAttribute("href", "https://chatgpt.com/");
+  await expect(page.getByRole("link", { name: "Gemini" })).toHaveAttribute("href", "https://gemini.google.com/");
+  await expect(page.getByRole("link", { name: "Claude" })).toHaveAttribute("href", "https://claude.ai/");
+  await expect(page.getByText("Reminder: Remember to attach your timetable")).toBeVisible();
+  await expect(page.getByText("Reminder: Download the generated CSV and upload it back to Homebound.")).toBeVisible();
+  await page.getByRole("button", { name: "View prompt" }).click();
+  await expect(page.getByText("Subject,Code,Day,Start,End,Type,Room,Faculty,Batch").first()).toBeVisible();
+  await page.getByRole("button", { name: "Copy prompt" }).first().click();
+  await expect(page.getByText("Copied prompt!")).toBeVisible();
+  const uploadA11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(uploadA11y.violations).toEqual([]);
+
   const upload = page.locator('input[type="file"]');
   await upload.setInputFiles({ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic invalid file") });
   await expect(page.getByRole("alert").filter({ hasText: "Choose a PDF, XLSX or CSV file" })).toBeVisible();
@@ -368,4 +382,97 @@ test("expired Supabase session returns the student to sign-in", async ({ page })
   await page.route(`${supabaseUrl}/auth/v1/token**`, (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "invalid_grant", error_description: "Refresh token expired" }) }));
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test("timetable upload page displays AI assistant instructions, external links, and copyable prompt", async ({ page }) => {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ladwkxvvuibzukkfzzcp.supabase.co";
+  const projectRef = new URL(supabaseUrl).hostname.split(".")[0];
+  await page.addInitScript((storageKey) => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        access_token: "synthetic-valid-token",
+        refresh_token: "synthetic-refresh-token",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        expires_in: 3600,
+        token_type: "bearer",
+        user: { id: "synthetic-user-uuid", email: "student@example.test" },
+      }),
+    );
+  }, `sb-${projectRef}-auth-token`);
+
+  await page.goto("/upload?semester_id=test-semester-uuid&kind=timetable");
+  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
+  await expect(page.getByText("Don't have a CSV? Use AI to convert your timetable.")).toBeVisible();
+
+  // Links to external AI assistants
+  await expect(page.getByRole("link", { name: "ChatGPT" })).toHaveAttribute("href", "https://chatgpt.com/");
+  await expect(page.getByRole("link", { name: "Gemini" })).toHaveAttribute("href", "https://gemini.google.com/");
+  await expect(page.getByRole("link", { name: "Claude" })).toHaveAttribute("href", "https://claude.ai/");
+
+  // Reminders
+  await expect(page.getByText("Reminder: Remember to attach your timetable")).toBeVisible();
+  await expect(page.getByText("Reminder: Download the generated CSV and upload it back to Homebound.")).toBeVisible();
+
+  // View prompt toggle
+  await page.getByRole("button", { name: "View prompt" }).click();
+  await expect(page.getByText("Subject,Code,Day,Start,End,Type,Room,Faculty,Batch").first()).toBeVisible();
+  await page.getByRole("button", { name: "Hide prompt" }).click();
+
+  // Copy prompt button
+  await page.getByRole("button", { name: "Copy prompt" }).first().click();
+  await expect(page.getByText("Copied prompt!")).toBeVisible();
+
+  // Accessibility check on upload page with AI helper
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(a11y.violations).toEqual([]);
+
+  // Switching to calendar hides the timetable AI assistant
+  await page.getByRole("button", { name: /Academic calendar/ }).click();
+  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).not.toBeVisible();
+
+  // Switching back to timetable restores it
+  await page.getByRole("button", { name: /Weekly timetable/ }).click();
+  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
+});
+
+test("anonymous student lands on page, views MIT Manipal calendar, uploads CSV, and optimizes", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Go home. Miss less." })).toBeVisible();
+
+  // Academic calendar should be loaded and visible
+  await expect(page.getByRole("heading", { name: "MIT Manipal Academic Calendar" })).toBeVisible();
+  await expect(page.getByText("MIT Manipal Academic Calendar 2026–2027")).toBeVisible();
+
+  // Timetable upload section with AI helper
+  await expect(page.getByRole("heading", { name: "Upload your timetable CSV" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
+
+  // Upload timetable CSV
+  const csvData = "Subject,Code,Day,Start,End,Type\nAlgorithms,CS2101,Monday,09:00,10:00,lecture\nNetworks Lab,CS2102,Wednesday,14:00,17:00,practical\n";
+  const fileInput = page.locator('input[type="file"]');
+  await fileInput.setInputFiles({
+    name: "my-mit-timetable.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csvData),
+  });
+
+  // Step 2: Review and confirm sessions
+  await expect(page.getByRole("heading", { name: /Review & confirm your classes/i })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Subject for row 1" })).toHaveValue("Algorithms");
+  await expect(page.getByRole("textbox", { name: "Subject for row 2" })).toHaveValue("Networks Lab");
+  await page.getByRole("button", { name: /Confirm timetable/i }).click();
+
+  // Step 3: Set trip preferences
+  await expect(page.getByRole("heading", { name: /Set your trip preferences/i })).toBeVisible();
+  await page.getByRole("button", { name: /Find my best dates/i }).click();
+
+  // Results should appear
+  await expect(page.getByRole("heading", { name: /Top 5 Travel Windows/i })).toBeVisible();
+  await expect(page.getByText("Option 1")).toBeVisible();
+  await expect(page.getByText("weighted penalty").first()).toBeVisible();
+
+  // Accessibility check on landing page results
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(a11y.violations).toEqual([]);
 });

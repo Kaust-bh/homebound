@@ -157,6 +157,12 @@ class AcademicEvent(Base):
     start_time: Mapped[time | None] = mapped_column(Time)
     end_time: Mapped[time | None] = mapped_column(Time)
     description: Mapped[str | None] = mapped_column(String(2000))
+    student_impact: Mapped[str | None] = mapped_column(String(64))
+    session_cutoff_time: Mapped[time | None] = mapped_column(Time)
+    timetable_override: Mapped[str | None] = mapped_column(String(32))
+    notes: Mapped[str | None] = mapped_column(String(2000))
+    source: Mapped[str | None] = mapped_column(String(500))
+    is_tentative: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     semester: Mapped[Semester] = relationship(back_populates="events")
@@ -318,3 +324,61 @@ class MissedSessionDetail(Base):
     weight: Mapped[float] = mapped_column(nullable=False)
 
     recommendation: Mapped[RecommendationRecord] = relationship(back_populates="missed_sessions")
+
+
+class CentralAcademicCalendar(Base):
+    __tablename__ = "central_academic_calendars"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date", name="ck_central_calendar_dates"),
+        CheckConstraint("version_number >= 1", name="ck_central_calendar_version"),
+        Index("ix_central_calendar_institution_active", "institution", "is_active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    institution: Mapped[str] = mapped_column(String(80), nullable=False, default="mit_manipal")
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    events: Mapped[list[CentralCalendarEvent]] = relationship(
+        back_populates="calendar",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="CentralCalendarEvent.start_date",
+    )
+
+
+class CentralCalendarEvent(Base):
+    __tablename__ = "central_calendar_events"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date", name="ck_central_event_dates"),
+        CheckConstraint(
+            "(start_time IS NULL AND end_time IS NULL) OR (start_time IS NOT NULL AND end_time IS NOT NULL AND end_time > start_time)",
+            name="ck_central_event_times",
+        ),
+        Index("ix_central_event_dates", "calendar_id", "start_date", "end_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    calendar_id: Mapped[str] = mapped_column(ForeignKey("central_academic_calendars.id", ondelete="CASCADE"), index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    start_time: Mapped[time | None] = mapped_column(Time)
+    end_time: Mapped[time | None] = mapped_column(Time)
+    description: Mapped[str | None] = mapped_column(String(2000))
+    student_impact: Mapped[str | None] = mapped_column(String(64))
+    session_cutoff_time: Mapped[time | None] = mapped_column(Time)
+    timetable_override: Mapped[str | None] = mapped_column(String(32))
+    notes: Mapped[str | None] = mapped_column(String(2000))
+    source: Mapped[str | None] = mapped_column(String(500))
+    is_tentative: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    calendar: Mapped[CentralAcademicCalendar] = relationship(back_populates="events")

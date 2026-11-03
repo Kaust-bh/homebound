@@ -5,7 +5,17 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.domain.models import AcademicEvent, AcademicSession, EventType, MissedSession, Recommendation, ScheduleOverride, TripPreferences
+from app.domain.models import (
+    AcademicEvent,
+    AcademicSession,
+    EventType,
+    MissedSession,
+    Recommendation,
+    ScheduleOverride,
+    StudentImpact,
+    TripPreferences,
+    Weekday,
+)
 
 
 class SemesterCreate(BaseModel):
@@ -73,6 +83,12 @@ class AcademicEventCreate(BaseModel):
     end_time: time | None = None
     description: str | None = Field(default=None, max_length=2000)
     session_id: str | None = None
+    student_impact: StudentImpact | None = None
+    session_cutoff_time: time | None = None
+    timetable_override: Weekday | None = None
+    notes: str | None = None
+    source: str | None = None
+    is_tentative: bool = False
 
     @model_validator(mode="after")
     def validate_event(self) -> AcademicEventCreate:
@@ -124,3 +140,68 @@ class SaveRecommendationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     is_saved: bool
+
+
+class CentralCalendarEventResponse(BaseModel):
+    id: str
+    title: str
+    event_type: str
+    start_date: date
+    end_date: date
+    start_time: time | None = None
+    end_time: time | None = None
+    description: str | None = None
+    student_impact: str | None = None
+    session_cutoff_time: time | None = None
+    timetable_override: str | None = None
+    notes: str | None = None
+    source: str | None = None
+    is_tentative: bool = False
+
+
+class CentralCalendarResponse(BaseModel):
+    id: str
+    institution: str
+    name: str
+    start_date: date
+    end_date: date
+    version_number: int
+    is_active: bool
+    published_at: datetime
+    events: list[CentralCalendarEventResponse] = Field(default_factory=list)
+
+
+class CentralCalendarCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    institution: str = "mit_manipal"
+    name: str = Field(min_length=1, max_length=160)
+    start_date: date
+    end_date: date
+    is_active: bool = True
+    events: list[AcademicEventCreate] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> CentralCalendarCreateRequest:
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class AnonymousOptimizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sessions: list[AcademicSession] = Field(min_length=1)
+    preferences: TripPreferences
+    overrides: list[ScheduleOverride] = Field(default_factory=list)
+
+
+class AnonymousOptimizationResponse(BaseModel):
+    calendar_id: str
+    calendar_name: str
+    calendar_version: int
+    start_date: date
+    end_date: date
+    windows_evaluated: int
+    windows_rejected: int
+    recommendations: list[Recommendation]

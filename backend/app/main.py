@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.api.anonymous import router as anonymous_router
+from app.api.calendar import router as calendar_router
 from app.api.extraction import router as extraction_router
 from app.api.optimization import router as optimization_router
 from app.api.semesters import router as semester_router
@@ -103,6 +105,8 @@ async def production_headers_and_rate_limits(request: Request, call_next):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
 
+app.include_router(calendar_router)
+app.include_router(anonymous_router)
 app.include_router(extraction_router)
 app.include_router(optimization_router)
 app.include_router(semester_router)

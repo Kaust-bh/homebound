@@ -48,6 +48,43 @@ def test_postgresql_migration_ddl_compiles_offline() -> None:
     assert "CREATE TABLE optimization_runs" in result.stdout
     assert "CREATE TABLE missed_session_details" in result.stdout
     assert "WHERE is_current = true" in result.stdout
+    assert "CREATE TABLE central_academic_calendars" in result.stdout
+    assert "CREATE TABLE central_calendar_events" in result.stdout
+
+
+def test_postgresql_migration_from_production_schema_ddl_compiles_offline() -> None:
+    config_path = str(__import__("pathlib").Path(__file__).parents[1] / "alembic.ini")
+    env = {**os.environ, "DATABASE_URL": "postgresql+psycopg://offline:offline@localhost/homebound"}
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", config_path, "upgrade", "29cd400ddbd3:head", "--sql"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "CREATE TABLE central_academic_calendars" in result.stdout
+    assert "CREATE TABLE central_calendar_events" in result.stdout
+    # Corrective migration assertions
+    assert "UPDATE central_calendar_events SET start_date = '2026-10-14'" in result.stdout
+    assert "UPDATE central_calendar_events SET start_date = '2027-02-17'" in result.stdout
+    assert "UPDATE central_calendar_events SET end_date = '2027-04-09'" in result.stdout
+    assert "including Sunday September 27" in result.stdout
+    assert "UPDATE central_academic_calendars SET is_active = true WHERE id = 'mit-manipal-2026-2027'" in result.stdout
+
+
+def test_postgresql_downgrade_to_production_schema_ddl_compiles_offline() -> None:
+    config_path = str(__import__("pathlib").Path(__file__).parents[1] / "alembic.ini")
+    env = {**os.environ, "DATABASE_URL": "postgresql+psycopg://offline:offline@localhost/homebound"}
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", config_path, "downgrade", "head:29cd400ddbd3", "--sql"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "DROP TABLE central_calendar_events" in result.stdout
+    assert "DROP TABLE central_academic_calendars" in result.stdout
+    assert "UPDATE alembic_version SET version_num='29cd400ddbd3'" in result.stdout
 
 
 @pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="Set TEST_POSTGRES_URL to run isolated PostgreSQL migration integration")

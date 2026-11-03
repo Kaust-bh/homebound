@@ -72,9 +72,9 @@ class ProcessRateLimiter:
         if path in {"/api/health", "/api/ready", "/docs", "/openapi.json", "/redoc"}:
             return None
         peer = request.client.host if request.client else "unknown"
-        if path.startswith("/api/upload/"):
+        if path.startswith("/api/upload/") or path.startswith("/api/timetable/extract"):
             group, limit = "upload", self._upload
-        elif path.endswith("/optimize"):
+        elif path.endswith("/optimize") or "/optimize" in path:
             group, limit = "optimization", self._optimization
         else:
             group, limit = "api", self._generic
@@ -86,8 +86,11 @@ class ProcessRateLimiter:
                 if self._production:
                     raise RuntimeError("Trusted client IP header is missing.")
             else:
+                raw_ip = header_ip.strip()
+                if not raw_ip or "," in raw_ip:
+                    raise RuntimeError("Trusted client IP header is invalid.")
                 try:
-                    peer = str(ipaddress.ip_address(header_ip.strip()))
+                    peer = str(ipaddress.ip_address(raw_ip))
                 except ValueError as exc:
                     raise RuntimeError("Trusted client IP header is invalid.") from exc
 

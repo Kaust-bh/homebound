@@ -188,3 +188,68 @@ def test_timetable_extraction_records_are_drafts_until_verified() -> None:
     result = extract_file("table.csv", content, ExtractionKind.TIMETABLE)
     assert result.status.value == "needs_review"
     assert result.verified_sessions is None
+
+
+def test_ai_prompt_csv_schema_and_sample_parses_cleanly() -> None:
+    csv_text = (
+        "Subject,Code,Day,Start,End,Type,Room,Faculty,Batch\n"
+        "Computer Systems,CS201,Monday,09:00,10:30,Lecture,Hall A,Dr. Ada Lovelace,\n"
+        "Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 3,Prof. Alan Turing,Batch B1\n"
+        "Linear Algebra,MATH205,Wednesday,11:00,12:00,Tutorial,Room 102,Dr. Carl Gauss,\n"
+        "Computer Networks,CS203,Thursday,10:00,11:30,Lecture,Hall B,Dr. Claude Shannon,\n"
+        "Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Group A\n"
+    )
+    result = extract_file("ai_timetable.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
+    assert len(result.sessions) == 5
+    assert not result.warnings
+
+    s1 = result.sessions[0]
+    assert s1.subject == "Computer Systems"
+    assert s1.subject_code == "CS201"
+    assert s1.day == Weekday.MONDAY
+    assert s1.start_time == "09:00:00"
+    assert s1.end_time == "10:30:00"
+    assert s1.session_type == SessionType.LECTURE
+    assert s1.room == "Hall A"
+    assert s1.faculty == "Dr. Ada Lovelace"
+    assert s1.batch is None
+
+    s2 = result.sessions[1]
+    assert s2.subject == "Operating Systems Lab"
+    assert s2.subject_code == "CS202"
+    assert s2.day == Weekday.TUESDAY
+    assert s2.start_time == "14:00:00"
+    assert s2.end_time == "16:00:00"
+    assert s2.session_type == SessionType.PRACTICAL
+    assert s2.room == "Lab 3"
+    assert s2.faculty == "Prof. Alan Turing"
+    assert s2.batch == "Batch B1"
+
+    s3 = result.sessions[2]
+    assert s3.subject == "Linear Algebra"
+    assert s3.subject_code == "MATH205"
+    assert s3.day == Weekday.WEDNESDAY
+    assert s3.start_time == "11:00:00"
+    assert s3.end_time == "12:00:00"
+    assert s3.session_type == SessionType.TUTORIAL
+    assert s3.room == "Room 102"
+    assert s3.faculty == "Dr. Carl Gauss"
+
+    s4 = result.sessions[3]
+    assert s4.subject == "Computer Networks"
+    assert s4.subject_code == "CS203"
+    assert s4.day == Weekday.THURSDAY
+    assert s4.start_time == "10:00:00"
+    assert s4.end_time == "11:30:00"
+    assert s4.session_type == SessionType.LECTURE
+
+    s5 = result.sessions[4]
+    assert s5.subject == "Software Engineering Workshop"
+    assert s5.subject_code == "CS204"
+    assert s5.day == Weekday.FRIDAY
+    assert s5.start_time == "13:30:00"
+    assert s5.end_time == "15:30:00"
+    assert s5.session_type == SessionType.PRACTICAL
+    assert s5.room == "Lab 1"
+    assert s5.faculty == "Dr. Grace Hopper"
+    assert s5.batch == "Group A"

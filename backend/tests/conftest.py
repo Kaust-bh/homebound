@@ -13,6 +13,7 @@ from app.db.base import Base
 from app.db.session import get_db, make_engine
 from app.main import app
 from app.rate_limit import rate_limiter
+from app.services.calendar_service import seed_mit_manipal_calendar
 from app.storage import LocalPrivateStorage, get_private_storage
 
 
@@ -22,6 +23,9 @@ def isolated_app_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     storage = LocalPrivateStorage(tmp_path / "private")
+
+    with sessions() as init_session:
+        seed_mit_manipal_calendar(init_session)
 
     def db_dependency():
         session = sessions()

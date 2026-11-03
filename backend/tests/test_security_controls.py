@@ -30,11 +30,19 @@ def test_per_process_rate_limiter_applies_route_buckets_and_retry_delay() -> Non
     limiter = ProcessRateLimiter()
     limiter._generic = Limit(1, 10)
     limiter._optimization = Limit(2, 60)
+    limiter._upload = Limit(1, 30)
     assert limiter.check(request(), now=20) is None
     assert limiter.check(request(), now=21) == 9
     assert limiter.check(request("/api/semesters/id/optimize"), now=20) is None
     assert limiter.check(request("/api/semesters/id/optimize"), now=21) is None
     assert limiter.check(request("/api/semesters/id/optimize"), now=22) == 58
+    # Verify anonymous optimization shares the optimization bucket on another peer
+    assert limiter.check(request("/api/optimize/anonymous", host="192.0.2.11"), now=20) is None
+    assert limiter.check(request("/api/optimize/anonymous", host="192.0.2.11"), now=21) is None
+    assert limiter.check(request("/api/optimize/anonymous", host="192.0.2.11"), now=22) == 58
+    # Verify anonymous timetable extract uses the upload bucket
+    assert limiter.check(request("/api/timetable/extract", host="192.0.2.12"), now=20) is None
+    assert limiter.check(request("/api/timetable/extract", host="192.0.2.12"), now=21) == 29
     assert limiter.check(request("/api/health"), now=22) is None
 
 
@@ -134,3 +142,49 @@ def test_configured_proxy_client_ip_header_is_validated_and_shared(monkeypatch) 
         second.check(request(headers=[(b"cf-connecting-ip", b"not-an-ip")]))
     with pytest.raises(RuntimeError, match="missing"):
         second.check(request())
+
+
+def test_x_forwarded_for_client_ip_validation(monkeypatch) -> None:
+    monkeypatch.setenv("HOMEBOUND_ENV", "production")
+    monkeypatch.setenv("HOMEBOUND_CLIENT_IP_HEADER", "x-forwarded-for")
+    store = SharedFakeRedis()
+    limiter = ProcessRateLimiter(redis_client=store)
+    limiter._generic = Limit(2, 10)
+
+    # Valid IPv4
+    assert limiter.check(request(headers=[(b"x-forwarded-for", b"203.0.113.195")])) is None
+
+    # Valid IPv6
+    assert limiter.check(request(headers=[(b"x-forwarded-for", b"2001:db8::1")])) is None
+
+    # Valid IPv6 canonicalization sharing rate limit
+    limiter_ipv6 = ProcessRateLimiter(redis_client=store)
+    limiter_ipv6._generic = Limit(1, 10)
+    assert limiter_ipv6.check(request(headers=[(b"x-forwarded-for", b"2001:0db8:0000:0000:0000:0000:0000:0042")])) is None
+    assert limiter_ipv6.check(request(headers=[(b"x-forwarded-for", b"2001:db8::42")])) is not None
+
+    # Missing header in production fails closed
+    with pytest.raises(RuntimeError, match="missing"):
+        limiter.check(request())
+
+    # Malformed IP values rejected
+    for malformed in [b"not-an-ip", b"203.0.113.999", b"198.51.100.24:8080", b"", b"   "]:
+        with pytest.raises(RuntimeError, match="invalid"):
+            limiter.check(request(headers=[(b"x-forwarded-for", malformed)]))
+
+    # Comma-separated X-Forwarded-For chains rejected without guessing
+    for chain in [
+        b"203.0.113.195, 70.41.3.18",
+        b"203.0.113.195,70.41.3.18",
+        b"2001:db8::1, 203.0.113.1",
+        b",",
+    ]:
+        with pytest.raises(RuntimeError, match="invalid"):
+            limiter.check(request(headers=[(b"x-forwarded-for", chain)]))
+
+    # Local development behavior unchanged (missing header falls back to request.client.host)
+    monkeypatch.setenv("HOMEBOUND_ENV", "development")
+    dev_limiter = ProcessRateLimiter(redis_client=store)
+    dev_limiter._generic = Limit(1, 10)
+    assert dev_limiter.check(request(host="127.0.0.1")) is None
+    assert dev_limiter.check(request(host="127.0.0.1")) is not None

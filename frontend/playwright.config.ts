@@ -18,6 +18,7 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     ...devices["Desktop Chrome"],
+    permissions: ["clipboard-read", "clipboard-write"],
   },
   webServer: [
     {
