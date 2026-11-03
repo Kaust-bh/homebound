@@ -190,3 +190,37 @@ def test_schedule_override_validation_and_user_isolation(client: TestClient) -> 
     assert invalid_date.status_code == 422
     unauthorized = client.get(f"/api/semesters/{semester_id}/schedule-overrides", headers={"X-Test-User": "someone-else"})
     assert unauthorized.status_code == 404
+
+
+def test_replacing_practical_session_preserves_selected_schedule_values(client: TestClient) -> None:
+    semester_id = create_test_semester(client)
+    upload_verified_timetable(client, semester_id)
+    sessions = client.get(f"/api/semesters/{semester_id}").json()["sessions"]
+    practical = next(item for item in sessions if item["subject"] == "Synthetic lab")
+
+    response = client.put(f"/api/semesters/{semester_id}/schedule-overrides", json={"overrides": [{
+        "date": "2027-01-06",
+        "action": "replace",
+        "session_id": practical["id"],
+        "replacement": {
+            "id": "synthetic-practical-replacement",
+            "subject": practical["subject"],
+            "session_type": practical["session_type"],
+            "date": "2027-01-06",
+            "start_time": practical["start_time"],
+            "end_time": practical["end_time"],
+            "room": "Synthetic Lab Room B",
+            "subject_code": practical["subject_code"],
+            "faculty": practical["faculty"],
+            "batch": practical["batch"],
+        },
+    }]})
+
+    assert response.status_code == 200, response.text
+    replacement = response.json()[0]["replacement"]
+    assert replacement["subject"] == "Synthetic lab"
+    assert replacement["session_type"] == "practical"
+    assert replacement["start_time"] == "13:00:00"
+    assert replacement["end_time"] == "15:00:00"
+    assert replacement["room"] == "Synthetic Lab Room B"
+    assert "warnings" not in replacement

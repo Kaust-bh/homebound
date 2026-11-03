@@ -152,7 +152,10 @@ def _long_row_to_drafts(row: SourceRow, header: dict[str, int]) -> tuple[list[Se
     value = lambda key: row.cells[header[key]].strip() if key in header and header[key] < len(row.cells) else ""
     subject_text = value("subject")
     code = value("code") or _first_match(CODE_RE, subject_text)
-    subject = _subject_without_metadata(subject_text)
+    # Long-format documents have a dedicated Subject column. Its contents are
+    # user data, so words such as "lecture" must not be stripped as session
+    # type metadata (the Type column is parsed independently below).
+    subject = re.sub(r"\s+", " ", subject_text).strip()
     day = parse_weekday(value("day")) if value("day") else None
     date_value = value("date")
     if date_value:

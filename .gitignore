@@ -31,6 +31,8 @@ build/
 # Secrets and local databases
 *.db
 .private_uploads/
+.test-*
+*.token
 
 # Test and generated files
 coverage/
@@ -41,8 +43,6 @@ coverage/
 playwright-report/
 test-results/
 
-*.egg-info/
-*.tsbuildinfo
 # Generated metadata and TypeScript build cache
 *.egg-info/
 *.tsbuildinfo

@@ -1,9 +1,41 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIResponse, type Route } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 const enabled = Boolean(process.env.PLAYWRIGHT_TEST_EMAIL && process.env.PLAYWRIGHT_TEST_PASSWORD && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 const testAccount = process.env.PLAYWRIGHT_TEST_EMAIL ?? "student@example.test";
 const password = process.env.PLAYWRIGHT_TEST_PASSWORD ?? "not-a-real-password";
+
+type InspectedResponse = {
+  response?: APIResponse;
+  status: number;
+  url: string;
+  contentType: string;
+  bodyText: string;
+  body: unknown;
+  error?: string;
+};
+
+async function inspectJsonResponse(route: Route, expectedStatus: number): Promise<InspectedResponse> {
+  const response = await route.fetch();
+  const status = response.status();
+  const url = response.url();
+  const contentType = response.headers()["content-type"] ?? "(missing)";
+  const bodyText = await response.text();
+  const preview = bodyText.replace(/\s+/g, " ").slice(0, 240) || "(empty)";
+  const diagnostic = `Unexpected API response: status=${status}, url=${url}, content-type=${contentType}, body preview=${JSON.stringify(preview)}`;
+
+  if (status !== expectedStatus) {
+    return { response, status, url, contentType, bodyText, body: undefined, error: diagnostic };
+  }
+  if (!contentType.toLowerCase().includes("application/json")) {
+    return { response, status, url, contentType, bodyText, body: undefined, error: diagnostic };
+  }
+  try {
+    return { response, status, url, contentType, bodyText, body: JSON.parse(bodyText) as unknown, error: undefined };
+  } catch (cause) {
+    return { response, status, url, contentType, bodyText, body: undefined, error: `${diagnostic}; JSON parse error=${cause instanceof Error ? cause.message : String(cause)}` };
+  }
+}
 
 test("student registers, verifies synthetic data, plans, saves and revisits history", async ({ page }) => {
   test.skip(!enabled, "Configure a dedicated Supabase test project, unconfirmed-signup test tenant, and PLAYWRIGHT_TEST_EMAIL/PASSWORD.");
@@ -99,9 +131,18 @@ test("student registers, verifies synthetic data, plans, saves and revisits hist
   await scheduleForm.getByLabel("Change type").selectOption("replace");
   await scheduleForm.getByLabel("Verified session").selectOption({ label: "Synthetic lab · practical · wednesday" });
   await scheduleForm.getByLabel("Session date").fill("2027-01-06");
+  await expect(scheduleForm.getByLabel("Subject", { exact: true })).toHaveValue("Synthetic lab");
+  await expect(scheduleForm.getByLabel("Session type")).toHaveValue("practical");
+  await expect(scheduleForm.getByLabel("Starts")).toHaveValue("13:00");
+  await expect(scheduleForm.getByLabel("Ends")).toHaveValue("15:00");
   await scheduleForm.getByLabel("Subject", { exact: true }).fill("Synthetic lab revised");
-  await scheduleForm.getByLabel("Room").fill("Synthetic Room B");
+  await scheduleForm.getByRole("textbox", { name: "Room" }).fill("Synthetic Room B");
+  const replacementRequest = page.waitForRequest((request) => request.method() === "PUT" && request.url().includes(`/api/semesters/${semesterId}/schedule-overrides`));
   await scheduleForm.getByRole("button", { name: "Save class change" }).click();
+  const replacementPayload = JSON.parse((await replacementRequest).postData() ?? "{}") as { overrides: { action: string; replacement?: { session_type: string; start_time: string; end_time: string; warnings?: string[] } }[] };
+  const submittedReplacement = replacementPayload.overrides.find((item) => item.action === "replace")?.replacement;
+  expect(submittedReplacement).toMatchObject({ session_type: "practical", start_time: "13:00", end_time: "15:00" });
+  expect(submittedReplacement).not.toHaveProperty("warnings");
   await expect(page.getByRole("status").filter({ hasText: "Schedule changes saved" })).toBeVisible();
 
   await eventForm.getByLabel("Event title").fill("Synthetic extra assessment");
@@ -114,23 +155,151 @@ test("student registers, verifies synthetic data, plans, saves and revisits hist
   await page.goto(`/semesters/${semesterId}`);
   await page.getByRole("link", { name: "Plan a trip" }).click();
   await expect(page.getByText("Earlier data").first()).toBeVisible();
-  const oldRunResponse = page.waitForResponse((response) => response.url().includes(`/api/optimization-runs/${new URL(runUrl).pathname.split("/").pop()}`));
-  await page.locator(`a[href="${new URL(runUrl).pathname}"]`).click();
-  await expect(page.getByText("This run uses an earlier academic data revision.")).toBeVisible();
-  const snapshotResponse = await oldRunResponse;
-  const historicalRun = await snapshotResponse.json();
-  expect(historicalRun.input_snapshot.overrides).toEqual([]);
-  expect(historicalRun.input_snapshot.semester.sessions.some((session: { subject: string }) => session.subject === "Synthetic lab revised")).toBeFalsy();
-  expect(historicalRun.input_snapshot.semester.events.some((event: { title: string }) => event.title === "Synthetic extra assessment")).toBeFalsy();
+  const historicalRunId = new URL(runUrl).pathname.split("/").pop();
+  expect(historicalRunId).toBeTruthy();
+  const historicalRunApiPath = `/api/optimization-runs/${historicalRunId}`;
+  const historicalRunMatcher = (url: URL) => url.pathname === historicalRunApiPath;
+  let historicalRunCapture: InspectedResponse | undefined;
+  let resolveHistoricalRun!: (value: InspectedResponse) => void;
+  const historicalRunPromise = new Promise<InspectedResponse>((resolve) => {
+    resolveHistoricalRun = resolve;
+  });
+  let historicalRunResolved = false;
+  const resolveHistoricalRunOnce = (value: InspectedResponse) => {
+    if (!historicalRunResolved) {
+      historicalRunResolved = true;
+      resolveHistoricalRun(value);
+    }
+  };
+  let historicalRunHandled = false;
+  const historicalRunHandler = async (route: Route) => {
+    if (route.request().method() !== "GET" || historicalRunHandled) {
+      await route.continue().catch(() => {});
+      return;
+    }
+    historicalRunHandled = true;
+    try {
+      const inspected = await inspectJsonResponse(route, 200);
+      historicalRunCapture = inspected;
+      if (inspected.response) {
+        try {
+          await route.fulfill({ response: inspected.response });
+        } catch (cause) {
+          await route.continue().catch(() => {});
+          const fulfillError = `route.fulfill() failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+          inspected.error = inspected.error ? `${inspected.error}; ${fulfillError}` : fulfillError;
+        }
+      } else {
+        await route.continue().catch(() => {});
+      }
+      resolveHistoricalRunOnce(inspected);
+    } catch (cause) {
+      await route.continue().catch(() => {});
+      const failure: InspectedResponse = {
+        response: undefined,
+        status: 0,
+        url: route.request().url(),
+        contentType: "",
+        bodyText: "",
+        body: undefined,
+        error: `route.fetch() failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      };
+      historicalRunCapture = failure;
+      resolveHistoricalRunOnce(failure);
+    }
+  };
+  await page.route(historicalRunMatcher, historicalRunHandler);
+  try {
+    await page.locator(`a[href="${new URL(runUrl).pathname}"]`).click();
+    await historicalRunPromise;
+    expect(historicalRunCapture?.error, historicalRunCapture?.error).toBeUndefined();
+    expect(historicalRunCapture?.url).toContain(historicalRunApiPath);
+    expect(historicalRunCapture?.contentType.toLowerCase()).toContain("application/json");
+    const historicalRun = historicalRunCapture?.body as { input_snapshot: { overrides: { action: string }[]; semester: { sessions: { subject: string }[]; events: { title: string }[] } } } | undefined;
+    expect(historicalRun).toBeDefined();
+    await expect(page.getByText("This run uses an earlier academic data revision.")).toBeVisible();
+    expect(historicalRun!.input_snapshot.overrides).toEqual([]);
+    expect(historicalRun!.input_snapshot.semester.sessions.some((session) => session.subject === "Synthetic lab revised")).toBeFalsy();
+    expect(historicalRun!.input_snapshot.semester.events.some((event) => event.title === "Synthetic extra assessment")).toBeFalsy();
+  } finally {
+    try {
+      if (!page.isClosed()) await page.unroute(historicalRunMatcher, historicalRunHandler);
+    } catch {
+      // A closed browser context must not replace the original assertion failure.
+    }
+  }
 
   await page.getByRole("link", { name: "Back to trip planner" }).click();
-  const updatedRunResponsePromise = page.waitForResponse((response) => response.request().method() === "POST" && response.url().includes(`/api/semesters/${semesterId}/optimize`));
-  await page.getByRole("button", { name: /Find travel windows/ }).click();
-  const updatedRunResponse = await updatedRunResponsePromise;
-  expect(updatedRunResponse.status()).toBe(201);
-  const updatedRun = await updatedRunResponse.json();
-  expect(updatedRun.input_snapshot.overrides.map((override: { action: string }) => override.action)).toEqual(["cancel", "replace"]);
-  expect(updatedRun.input_snapshot.semester.events.some((event: { title: string }) => event.title === "Synthetic extra assessment")).toBeTruthy();
+  const optimizePath = `/api/semesters/${semesterId}/optimize`;
+  const optimizeMatcher = (url: URL) => url.pathname === optimizePath;
+  let updatedRunCapture: InspectedResponse | undefined;
+  let resolveUpdatedRun!: (value: InspectedResponse) => void;
+  const updatedRunPromise = new Promise<InspectedResponse>((resolve) => {
+    resolveUpdatedRun = resolve;
+  });
+  let updatedRunResolved = false;
+  const resolveUpdatedRunOnce = (value: InspectedResponse) => {
+    if (!updatedRunResolved) {
+      updatedRunResolved = true;
+      resolveUpdatedRun(value);
+    }
+  };
+  let updatedRunHandled = false;
+  const optimizeHandler = async (route: Route) => {
+    if (route.request().method() !== "POST" || updatedRunHandled) {
+      await route.continue().catch(() => {});
+      return;
+    }
+    updatedRunHandled = true;
+    try {
+      const inspected = await inspectJsonResponse(route, 201);
+      updatedRunCapture = inspected;
+      if (inspected.response) {
+        try {
+          await route.fulfill({ response: inspected.response });
+        } catch (cause) {
+          await route.continue().catch(() => {});
+          const fulfillError = `route.fulfill() failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+          inspected.error = inspected.error ? `${inspected.error}; ${fulfillError}` : fulfillError;
+        }
+      } else {
+        await route.continue().catch(() => {});
+      }
+      resolveUpdatedRunOnce(inspected);
+    } catch (cause) {
+      await route.continue().catch(() => {});
+      const failure: InspectedResponse = {
+        response: undefined,
+        status: 0,
+        url: route.request().url(),
+        contentType: "",
+        bodyText: "",
+        body: undefined,
+        error: `route.fetch() failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      };
+      updatedRunCapture = failure;
+      resolveUpdatedRunOnce(failure);
+    }
+  };
+  await page.route(optimizeMatcher, optimizeHandler);
+  try {
+    await page.getByRole("button", { name: /Find travel windows/ }).click();
+    await updatedRunPromise;
+    expect(updatedRunCapture?.error, updatedRunCapture?.error).toBeUndefined();
+    expect(updatedRunCapture?.status).toBe(201);
+    expect(updatedRunCapture?.url).toContain(optimizePath);
+    expect(updatedRunCapture?.contentType.toLowerCase()).toContain("application/json");
+    const updatedRun = updatedRunCapture?.body as { input_snapshot: { overrides: { action: string }[]; semester: { events: { title: string }[] } } } | undefined;
+    expect(updatedRun).toBeDefined();
+    expect(updatedRun!.input_snapshot.overrides.map((override) => override.action)).toEqual(["cancel", "replace"]);
+    expect(updatedRun!.input_snapshot.semester.events.some((event) => event.title === "Synthetic extra assessment")).toBeTruthy();
+  } finally {
+    try {
+      if (!page.isClosed()) await page.unroute(optimizeMatcher, optimizeHandler);
+    } catch {
+      // A closed browser context must not replace the original assertion failure.
+    }
+  }
 
   await page.goto("/dashboard");
   await page.getByRole("button", { name: "Sign out" }).click();

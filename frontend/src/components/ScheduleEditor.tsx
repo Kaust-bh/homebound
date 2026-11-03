@@ -2,11 +2,12 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { apiErrorMessage } from "@/lib/api-errors";
 import { apiFetch } from "@/lib/supabase";
 
 type Session = { id: string; subject: string; subject_code?: string | null; session_type: string; day?: string | null; date?: string | null; start_time: string; end_time: string; room?: string | null; faculty?: string | null; batch?: string | null; weeks?: number[] | null; week_offset?: number | null };
 type Event = { id: string; title: string; event_type: string; start_date: string; end_date: string };
-type Replacement = { id: string; subject: string; subject_code?: string | null; session_type: string; date: string; start_time: string; end_time: string; room?: string | null; faculty?: string | null; batch?: string | null; warnings: string[] };
+type Replacement = { id: string; subject: string; subject_code?: string | null; session_type: string; date: string; start_time: string; end_time: string; room?: string | null; faculty?: string | null; batch?: string | null };
 type Override = { date: string; action: "add" | "cancel" | "replace"; session_id?: string | null; replacement?: Replacement | null };
 const sessionTypes = ["lecture", "tutorial", "practical", "quiz", "assignment", "examination"];
 const eventTypes = ["holiday", "quiz", "assignment", "examination", "other"];
@@ -26,6 +27,9 @@ export function ScheduleEditor({ semesterId, startDate, endDate, sessions, initi
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [room, setRoom] = useState("");
+  const [subjectCode, setSubjectCode] = useState<string | null>(null);
+  const [faculty, setFaculty] = useState<string | null>(null);
+  const [batch, setBatch] = useState<string | null>(null);
   const [eventTitle, setEventTitle] = useState("");
   const [eventType, setEventType] = useState("other");
   const [eventStart, setEventStart] = useState(startDate);
@@ -35,13 +39,27 @@ export function ScheduleEditor({ semesterId, startDate, endDate, sessions, initi
   useEffect(() => {
     apiFetch(`/api/semesters/${semesterId}/schedule-overrides`).then(async (response) => {
       const body = await response.json();
-      if (!response.ok) throw new Error(body.detail ?? "Schedule changes could not be loaded.");
+      if (!response.ok) throw new Error(apiErrorMessage(body, "Schedule changes could not be loaded."));
       setOverrides(body);
     }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Schedule changes could not be loaded.")).finally(() => setLoading(false));
   }, [semesterId]);
 
   function makeReplacement(date: string): Replacement {
-    return { id: `manual-${crypto.randomUUID()}`, subject: subject.trim(), session_type: sessionType, date, start_time: startTime, end_time: endTime, room: room.trim() || null, warnings: [] };
+    return { id: `manual-${crypto.randomUUID()}`, subject: subject.trim(), subject_code: subjectCode, session_type: sessionType, date, start_time: startTime, end_time: endTime, room: room.trim() || null, faculty, batch };
+  }
+
+  function selectSession(id: string) {
+    setSessionId(id);
+    const selected = sessions.find((item) => item.id === id);
+    if (!selected) return;
+    setSubject(selected.subject);
+    setSubjectCode(selected.subject_code ?? null);
+    setSessionType(selected.session_type);
+    setStartTime(selected.start_time.slice(0, 5));
+    setEndTime(selected.end_time.slice(0, 5));
+    setRoom(selected.room ?? "");
+    setFaculty(selected.faculty ?? null);
+    setBatch(selected.batch ?? null);
   }
 
   async function saveOverrides(next: Override[]) {
@@ -49,7 +67,7 @@ export function ScheduleEditor({ semesterId, startDate, endDate, sessions, initi
     try {
       const response = await apiFetch(`/api/semesters/${semesterId}/schedule-overrides`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ overrides: next }) });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.detail ?? "Schedule changes could not be saved.");
+      if (!response.ok) throw new Error(apiErrorMessage(body, "Schedule changes could not be saved."));
       setOverrides(body); setNotice("Schedule changes saved. Previous planning runs are marked as potentially outdated.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Schedule changes could not be saved."); }
     finally { setBusy(false); }
@@ -76,7 +94,7 @@ export function ScheduleEditor({ semesterId, startDate, endDate, sessions, initi
     try {
       const response = await apiFetch(`/api/semesters/${semesterId}/academic-events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: eventTitle, event_type: eventType, start_date: eventStart, end_date: eventEnd }) });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.detail ?? "Academic event could not be added.");
+      if (!response.ok) throw new Error(apiErrorMessage(body, "Academic event could not be added."));
       setEvents((current) => [...current, body].sort((a, b) => a.start_date.localeCompare(b.start_date)));
       setEventTitle(""); setNotice("Event added to the verified academic calendar. Previous planning runs are marked as potentially outdated.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Academic event could not be added."); }
@@ -91,7 +109,7 @@ export function ScheduleEditor({ semesterId, startDate, endDate, sessions, initi
       <form onSubmit={submitSchedule} className="rounded-2xl bg-paper/75 p-4 sm:p-5">
         <h3 className="font-semibold">Add or change a class</h3>
         <label className="mt-4 block text-xs font-semibold text-ink/70">Change type<select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)} className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-sm"><option value="add">Add one-time class</option><option value="cancel">Cancel scheduled session</option><option value="replace">Change time, room or type</option><option value="move">Move session to another date</option></select></label>
-        {mode !== "add" && <label className="mt-3 block text-xs font-semibold text-ink/70">Verified session<select value={sessionId} onChange={(event) => setSessionId(event.target.value)} required className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-sm"><option value="">Choose a session</option>{sessions.map((session) => <option key={session.id} value={session.id}>{session.subject} · {session.session_type} · {session.day ?? session.date}</option>)}</select></label>}
+        {mode !== "add" && <label className="mt-3 block text-xs font-semibold text-ink/70">Verified session<select value={sessionId} onChange={(event) => selectSession(event.target.value)} required className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-sm"><option value="">Choose a session</option>{sessions.map((session) => <option key={session.id} value={session.id}>{session.subject} · {session.session_type} · {session.day ?? session.date}</option>)}</select></label>}
         {mode !== "add" && <label className="mt-3 block text-xs font-semibold text-ink/70">{mode === "move" ? "Cancel on" : "Session date"}<input required type="date" min={startDate} max={endDate} value={sourceDate} onChange={(event) => setSourceDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-sm" /></label>}
         {(mode === "add" || mode === "move") && <label className="mt-3 block text-xs font-semibold text-ink/70">{mode === "move" ? "Move to" : "Class date"}<input required type="date" min={startDate} max={endDate} value={targetDate} onChange={(event) => setTargetDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-sm" /></label>}
         {mode !== "cancel" && <>

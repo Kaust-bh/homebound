@@ -82,6 +82,63 @@ def test_upload_correction_verification_and_optimizer_compatibility() -> None:
     assert optimizer.status_code == 200, optimizer.json()
 
 
+def test_multi_word_subject_survives_upload_verification_persistence_and_recommendation_details(client: TestClient) -> None:
+    # Keep the test data synthetic; the exact subject includes the word that
+    # previously got mistaken for session-type metadata.
+    semester_id = create_test_semester(client)
+    uploaded = client.post(
+        "/api/upload/timetable",
+        files={"file": ("schedule.csv", csv_bytes([
+            ["Subject", "Day", "Start", "End", "Type"],
+            ["Synthetic lecture", "Monday", "09:00", "10:00", "Lecture"],
+            ["Synthetic lab", "Wednesday", "13:00", "15:00", "Practical"],
+        ]), "text/csv")},
+        data={"semester_id": semester_id},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.json()["sessions"][0]["subject"] == "Synthetic lecture"
+
+    verified = client.post(f"/api/extraction/{uploaded.json()['id']}/verify")
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["sessions"][0]["subject"] == "Synthetic lecture"
+
+    calendar = client.post(
+        "/api/upload/calendar",
+        files={"file": ("calendar.csv", csv_bytes([
+            ["Date", "Event", "Category"],
+            ["2027-01-15", "Synthetic break", "Holiday"],
+        ]), "text/csv")},
+        data={"semester_id": semester_id},
+    )
+    assert calendar.status_code == 201, calendar.text
+    assert client.post(f"/api/extraction/{calendar.json()['id']}/verify").status_code == 200
+
+    semester = client.get(f"/api/semesters/{semester_id}")
+    assert semester.status_code == 200
+    assert semester.json()["sessions"][0]["subject"] == "Synthetic lecture"
+
+    run = client.post(f"/api/semesters/{semester_id}/optimize", json={"preferences": {
+        "duration_days": 2,
+        "earliest_departure": "2027-01-04",
+        "latest_return": "2027-01-05",
+        "excluded_dates": [],
+        "block_on_exams": True,
+    }})
+    assert run.status_code == 201, run.text
+    run_body = run.json()
+    assert any(session["subject"] == "Synthetic lecture"
+               for session in run_body["input_snapshot"]["semester"]["sessions"])
+    assert any(missed["subject"] == "Synthetic lecture"
+               for recommendation in run_body["recommendations"]
+               for missed in recommendation["missed_sessions"])
+
+    details = client.get(f"/api/optimization-runs/{run_body['id']}")
+    assert details.status_code == 200
+    assert any(missed["subject"] == "Synthetic lecture"
+               for recommendation in details.json()["recommendations"]
+               for missed in recommendation["missed_sessions"])
+
+
 def test_calendar_upload_allows_correction_of_ambiguous_date() -> None:
     semester_id = create_test_semester(client)
     upload = client.post(
