@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -11,6 +13,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from fastapi import Request
+
+logger = logging.getLogger("homebound.rate_limit")
 
 
 @dataclass(frozen=True)
@@ -84,6 +88,24 @@ class ProcessRateLimiter:
         if self._production and self._redis is None:
             raise RuntimeError("REDIS_URL is required in production for shared rate limiting.")
 
+    def _check_process(self, peer: str, group: str, limit: Limit, now: float | None = None) -> int | None:
+        current = time.monotonic() if now is None else now
+        key = (peer, group)
+        with self._lock:
+            hits = self._hits[key]
+            cutoff = current - limit.seconds
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) >= limit.requests:
+                return max(1, int(limit.seconds - (current - hits[0])))
+            hits.append(current)
+            if len(self._hits) > 10_000:
+                self._hits = defaultdict(
+                    deque,
+                    {item: values for item, values in self._hits.items() if values and values[-1] > current - 600},
+                )
+        return None
+
     def check(self, request: Request, now: float | None = None) -> int | None:
         path = request.url.path
         if path in {"/api/health", "/api/ready", "/docs", "/openapi.json", "/redoc"}:
@@ -115,30 +137,27 @@ class ProcessRateLimiter:
             peer_key = hashlib.sha256(peer.encode("utf-8")).hexdigest()
             key = f"homebound:rate:{group}:{peer_key}"
             current_ms = int((time.time() if now is None else now) * 1000)
-            retry_after = self._redis.eval(
-                _SLIDING_WINDOW_SCRIPT,
-                1,
-                key,
-                current_ms,
-                limit.seconds * 1000,
-                limit.requests,
-                f"{current_ms}-{uuid.uuid4().hex}",
-            )
-            return int(retry_after) or None
+            try:
+                retry_after = self._redis.eval(
+                    _SLIDING_WINDOW_SCRIPT,
+                    1,
+                    key,
+                    current_ms,
+                    limit.seconds * 1000,
+                    limit.requests,
+                    f"{current_ms}-{uuid.uuid4().hex}",
+                )
+                return int(retry_after) or None
+            except Exception as exc:
+                safe_err = re.sub(r'://[^@]+@', '://***:***@', str(exc))
+                logger.warning(
+                    "Shared rate limiting operation failed (%s: %s); falling back to bounded in-process rate limiting",
+                    type(exc).__name__,
+                    safe_err,
+                )
+                return self._check_process(peer, group, limit, now)
 
-        current = time.monotonic() if now is None else now
-        key = (peer, group)
-        with self._lock:
-            hits = self._hits[key]
-            cutoff = current - limit.seconds
-            while hits and hits[0] <= cutoff:
-                hits.popleft()
-            if len(hits) >= limit.requests:
-                return max(1, int(limit.seconds - (current - hits[0])))
-            hits.append(current)
-            if len(self._hits) > 10_000:
-                self._hits = defaultdict(deque, {item: values for item, values in self._hits.items() if values and values[-1] > current - 600})
-        return None
+        return self._check_process(peer, group, limit, now)
 
     def ready(self) -> bool:
         if self._redis is None:

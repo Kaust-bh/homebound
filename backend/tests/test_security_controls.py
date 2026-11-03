@@ -122,6 +122,57 @@ def test_redis_url_normalization_tls_and_connection_options(monkeypatch) -> None
     assert captured_urls[-1] == "rediss://localhost:6379"
 
 
+def test_redis_transient_failure_falls_back_to_bounded_in_process_limiter() -> None:
+    class FlakyRedis:
+        def eval(self, *args, **kwargs):
+            raise ConnectionError("Upstash socket timeout or network drop")
+
+        def ping(self) -> bool:
+            return True
+
+    limiter = ProcessRateLimiter(redis_client=FlakyRedis())
+    limiter._generic = Limit(2, 60)
+
+    # First request: Redis eval fails, falls back to in-process limiter and succeeds
+    assert limiter.check(request(host="192.0.2.77")) is None
+
+    # Second request: within limit, succeeds
+    assert limiter.check(request(host="192.0.2.77")) is None
+
+    # Third request: exceeds in-process limit, actively rate limited (returns retry_after)
+    retry_after = limiter.check(request(host="192.0.2.77"))
+    assert retry_after is not None
+    assert retry_after > 0
+
+
+def test_redis_recovery_after_transient_failure() -> None:
+    call_count = 0
+
+    class RecoveringRedis:
+        def eval(self, script, numkeys, key, current_ms, window, max_requests, member):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise ConnectionError("Transient network blip")
+            return 0  # Allowed by Redis script
+
+        def ping(self) -> bool:
+            return True
+
+    limiter = ProcessRateLimiter(redis_client=RecoveringRedis())
+    limiter._generic = Limit(5, 60)
+
+    # Call 1: Redis throws error, falls back to in-process limiter without failing request
+    res1 = limiter.check(request(host="192.0.2.88"))
+    assert res1 is None
+    assert call_count == 1
+
+    # Call 2: Redis has recovered, calls Redis eval and succeeds via shared Redis
+    res2 = limiter.check(request(host="192.0.2.88"))
+    assert res2 is None
+    assert call_count == 2
+
+
 @pytest.mark.skipif(not os.getenv("TEST_REDIS_URL"), reason="Set TEST_REDIS_URL to a disposable Redis/Valkey instance")
 def test_live_redis_rate_limit_is_shared_across_worker_instances() -> None:
     from redis import Redis

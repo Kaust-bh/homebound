@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -92,7 +93,12 @@ async def production_headers_and_rate_limits(request: Request, call_next):
     try:
         retry_after = await asyncio.to_thread(rate_limiter.check, request)
     except Exception as exc:
-        logger.error("Shared rate limiting backend unavailable")
+        safe_err = re.sub(r'://[^@]+@', '://***:***@', str(exc))
+        logger.error(
+            "Shared rate limiting backend unavailable (%s: %s)",
+            type(exc).__name__,
+            safe_err,
+        )
         if os.getenv("SENTRY_DSN"):
             import sentry_sdk
 
