@@ -157,6 +157,57 @@ def test_shared_rate_limit_backend_failure_fails_closed(client: TestClient, monk
     assert "credentials" not in response.text
 
 
+@pytest.mark.parametrize("origin", [
+    "https://home-bound.app",
+    "https://www.home-bound.app",
+])
+def test_cors_preflight_and_get_for_production_origins(client: TestClient, origin: str) -> None:
+    # 1. Preflight OPTIONS request
+    preflight = client.options(
+        "/api/academic-calendar/current",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "Content-Type, Authorization",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+    assert preflight.headers["access-control-allow-credentials"] == "true"
+    assert "GET" in preflight.headers["access-control-allow-methods"]
+
+    # 2. Standard GET request
+    response = client.get("/api/health", headers={"Origin": origin})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-allow-credentials"] == "true"
+
+
+@pytest.mark.parametrize("origin", [
+    "https://home-bound.app",
+    "https://www.home-bound.app",
+])
+def test_cors_headers_preserved_on_error_responses(client: TestClient, monkeypatch, origin: str) -> None:
+    from app.main import rate_limiter
+
+    def failing_check(_request, now=None):
+        raise ConnectionError("Simulated Redis failure")
+
+    monkeypatch.setattr(rate_limiter, "check", failing_check)
+
+    response = client.get("/api/semesters", headers={"Origin": origin})
+    assert response.status_code == 503
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-allow-credentials"] == "true"
+
+
+def test_cors_rejects_untrusted_origins(client: TestClient) -> None:
+    untrusted = "https://untrusted-site.example.com"
+    response = client.get("/api/health", headers={"Origin": untrusted})
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
+
+
 def test_production_configuration_requires_private_service_settings(monkeypatch) -> None:
     from app.main import validate_production_configuration
 

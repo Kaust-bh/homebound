@@ -66,21 +66,29 @@ app = FastAPI(
 )
 logger = logging.getLogger("homebound.api")
 
-allowed_frontend_origins = [
-    item.strip() for item in os.getenv("HOMEBOUND_FRONTEND_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if item.strip()
-]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_frontend_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
-)
+def get_allowed_frontend_origins() -> list[str]:
+    default_origins = [
+        "https://home-bound.app",
+        "https://www.home-bound.app",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    configured = [
+        item.strip()
+        for item in os.getenv("HOMEBOUND_FRONTEND_ORIGINS", "").split(",")
+        if item.strip()
+    ]
+    origins: list[str] = []
+    for origin in [*configured, *default_origins]:
+        if origin and origin not in origins:
+            origins.append(origin)
+    return origins
 
 
 @app.middleware("http")
 async def production_headers_and_rate_limits(request: Request, call_next):
+    if request.method == "OPTIONS":
+        return await call_next(request)
     try:
         retry_after = await asyncio.to_thread(rate_limiter.check, request)
     except Exception as exc:
@@ -104,6 +112,17 @@ async def production_headers_and_rate_limits(request: Request, call_next):
     if os.getenv("HOMEBOUND_ENV", "development").lower() == "production":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
+
+
+# Add CORSMiddleware after custom HTTP middlewares so it acts as the outermost layer,
+# ensuring preflights (OPTIONS) and error responses (503/429/500) include CORS headers.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_allowed_frontend_origins(),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
 
 app.include_router(calendar_router)
 app.include_router(anonymous_router)
