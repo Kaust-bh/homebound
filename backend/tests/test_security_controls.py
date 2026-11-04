@@ -325,3 +325,91 @@ def test_x_forwarded_for_client_ip_validation(monkeypatch) -> None:
     dev_limiter._generic = Limit(1, 10)
     assert dev_limiter.check(request(host="127.0.0.1")) is None
     assert dev_limiter.check(request(host="127.0.0.1")) is not None
+
+
+def test_readiness_db_connection_failure(client: TestClient, monkeypatch) -> None:
+    import app.main
+    from sqlalchemy.exc import OperationalError
+
+    class FailingSession:
+        def execute(self, *args, **kwargs):
+            raise OperationalError("SELECT 1", {}, Exception("Connection refused"))
+        def close(self):
+            pass
+
+    monkeypatch.setattr(app.main, "SessionLocal", lambda: FailingSession())
+
+    # /api/ready must return 503 when database check fails
+    ready_resp = client.get("/api/ready")
+    assert ready_resp.status_code == 503
+    assert ready_resp.json() == {"detail": "Database is unavailable."}
+
+    # /api/health must remain lightweight and independent of DB connectivity
+    health_resp = client.get("/api/health")
+    assert health_resp.status_code == 200
+    assert health_resp.json() == {"status": "ok", "service": "homebound-api"}
+
+
+def test_readiness_db_timeout(client: TestClient, monkeypatch) -> None:
+    import time
+    import app.main
+
+    class HangingSession:
+        def execute(self, *args, **kwargs):
+            time.sleep(0.15)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(app.main, "SessionLocal", lambda: HangingSession())
+    monkeypatch.setenv("READINESS_DB_TIMEOUT", "0.05")
+
+    ready_resp = client.get("/api/ready")
+    assert ready_resp.status_code == 503
+    assert ready_resp.json() == {"detail": "Database readiness check timed out."}
+
+
+def test_readiness_redis_unavailable(client: TestClient, monkeypatch) -> None:
+    from app.main import rate_limiter
+
+    monkeypatch.setattr(rate_limiter, "ready", lambda: False)
+    ready_resp = client.get("/api/ready")
+    assert ready_resp.status_code == 503
+    assert ready_resp.json() == {"detail": "Shared rate limiting backend is unavailable."}
+
+
+def test_readiness_redis_timeout(client: TestClient, monkeypatch) -> None:
+    import time
+    from app.main import rate_limiter
+
+    def hanging_ready():
+        time.sleep(0.15)
+        return True
+
+    monkeypatch.setattr(rate_limiter, "ready", hanging_ready)
+    monkeypatch.setenv("READINESS_REDIS_TIMEOUT", "0.05")
+
+    ready_resp = client.get("/api/ready")
+    assert ready_resp.status_code == 503
+    assert ready_resp.json() == {"detail": "Shared rate limiting backend is unavailable."}
+
+
+def test_database_engine_configuration_options() -> None:
+    from app.db.session import make_engine
+
+    # 1. SQLite: retains check_same_thread=False, no postgres options
+    sqlite_eng = make_engine("sqlite:///:memory:")
+    assert sqlite_eng.dialect.name == "sqlite"
+    assert sqlite_eng.pool._pre_ping is True
+
+    # 2. Standard Postgres: adds connect_timeout=5, preserves pool options
+    pg_eng = make_engine("postgresql+psycopg://user:pass@localhost:5432/db")
+    assert pg_eng.dialect.name == "postgresql"
+    assert pg_eng.pool._pre_ping is True
+
+    # 3. Supabase Pooler (port 6543): adds connect_timeout=5 AND prepare_threshold=None
+    pooler_eng_port = make_engine("postgresql+psycopg://user:pass@db.example.test:6543/postgres")
+    assert pooler_eng_port.dialect.name == "postgresql"
+
+    # 4. Supabase Pooler hostname: adds prepare_threshold=None
+    pooler_eng_host = make_engine("postgresql+psycopg://user:pass@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres")
+    assert pooler_eng_host.dialect.name == "postgresql"

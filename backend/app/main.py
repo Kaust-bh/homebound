@@ -144,16 +144,38 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/ready", tags=["system"])
-def readiness() -> dict[str, str]:
-    """Check database connectivity for deployment readiness probes."""
-    session = SessionLocal()
+async def readiness() -> dict[str, str]:
+    """Check database and rate-limiting connectivity for deployment readiness probes."""
+    def _check_db() -> None:
+        session = SessionLocal()
+        try:
+            session.execute(text("SELECT 1"))
+        finally:
+            session.close()
+
+    db_timeout = float(os.getenv("READINESS_DB_TIMEOUT", "3.0"))
     try:
-        session.execute(text("SELECT 1"))
-    finally:
-        session.close()
+        await asyncio.wait_for(asyncio.to_thread(_check_db), timeout=db_timeout)
+    except asyncio.TimeoutError as exc:
+        logger.error("Database readiness check timed out after %ss", db_timeout)
+        raise HTTPException(status_code=503, detail="Database readiness check timed out.") from exc
+    except Exception as exc:
+        safe_err = re.sub(r'://[^@]+@', '://***:***@', str(exc))
+        logger.error("Database readiness check failed: %s", safe_err)
+        if os.getenv("SENTRY_DSN"):
+            import sentry_sdk
+
+            sentry_sdk.capture_exception(exc)
+        raise HTTPException(status_code=503, detail="Database is unavailable.") from exc
+
+    redis_timeout = float(os.getenv("READINESS_REDIS_TIMEOUT", "3.0"))
     try:
-        if not rate_limiter.ready():
+        is_ready = await asyncio.wait_for(asyncio.to_thread(rate_limiter.ready), timeout=redis_timeout)
+        if not is_ready:
             raise HTTPException(status_code=503, detail="Shared rate limiting backend is unavailable.")
+    except asyncio.TimeoutError as exc:
+        logger.error("Shared rate limiting readiness check timed out after %ss", redis_timeout)
+        raise HTTPException(status_code=503, detail="Shared rate limiting backend is unavailable.") from exc
     except HTTPException:
         raise
     except Exception as exc:

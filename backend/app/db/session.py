@@ -24,6 +24,16 @@ def make_engine(url: str | None = None):
     if configured_url.startswith("sqlite"):
         options["connect_args"] = {"check_same_thread": False}
     else:
+        connect_args: dict[str, object] = {
+            "connect_timeout": int(os.getenv("DATABASE_CONNECT_TIMEOUT", "5")),
+        }
+        if (
+            ":6543" in configured_url
+            or "pooler.supabase.com" in configured_url
+            or os.getenv("DATABASE_PREPARE_THRESHOLD_NONE", "").lower() in ("true", "1", "yes")
+        ):
+            connect_args["prepare_threshold"] = None
+        options["connect_args"] = connect_args
         options.update({
             "pool_size": int(os.getenv("DATABASE_POOL_SIZE", "5")),
             "max_overflow": int(os.getenv("DATABASE_MAX_OVERFLOW", "10")),
