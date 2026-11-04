@@ -16,6 +16,8 @@ export interface ExtractionWarning {
   source?: SourceReference | null;
 }
 
+export type LabBatch = "1" | "2" | "both" | "unknown";
+
 export interface SessionDraft {
   id: string;
   subject?: string | null;
@@ -30,6 +32,8 @@ export interface SessionDraft {
   batch?: string | null;
   parent_section?: string | null;
   subgroup?: string | null;
+  lab_batch?: LabBatch | null;
+  original_subgroup?: string | null;
   confidence?: "high" | "medium" | "low" | null;
   notes?: string | null;
   source?: SourceReference | null;

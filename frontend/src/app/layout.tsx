@@ -3,8 +3,8 @@ import "./globals.css";
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f8f4" },
-    { media: "(prefers-color-scheme: dark)", color: "#121614" },
+    { media: "(prefers-color-scheme: light)", color: "#F6F8F5" },
+    { media: "(prefers-color-scheme: dark)", color: "#101713" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -37,7 +37,8 @@ const themeScript = `
 (function() {
   try {
     var stored = localStorage.getItem('homebound-theme');
-    var isDark = stored === 'dark' || (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var isDark = stored === 'dark' || ((!stored || stored === 'system') && prefersDark);
     if (isDark) {
       document.documentElement.classList.add('dark');
     } else {

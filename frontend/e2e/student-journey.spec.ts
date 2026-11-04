@@ -75,7 +75,7 @@ test("student registers, verifies synthetic data, plans, saves and revisits hist
   await expect(page.getByText("Reminder: Remember to attach your timetable")).toBeVisible();
   await expect(page.getByText("Reminder: Download the generated CSV and upload it back to Homebound.")).toBeVisible();
   await page.getByRole("button", { name: "View prompt" }).click();
-  await expect(page.getByText("Subject,Code,Day,Start,End,Type,Room,Faculty,Batch").first()).toBeVisible();
+  await expect(page.getByText("Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup").first()).toBeVisible();
   await page.getByRole("button", { name: "Copy prompt" }).first().click();
   await expect(page.getByText("Copied prompt!")).toBeVisible();
   const uploadA11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -416,7 +416,7 @@ test("timetable upload page displays AI assistant instructions, external links, 
 
   // View prompt toggle
   await page.getByRole("button", { name: "View prompt" }).click();
-  await expect(page.getByText("Subject,Code,Day,Start,End,Type,Room,Faculty,Batch").first()).toBeVisible();
+  await expect(page.getByText("Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup").first()).toBeVisible();
   await page.getByRole("button", { name: "Hide prompt" }).click();
 
   // Copy prompt button

@@ -6,6 +6,7 @@ export type TripPreferencesInput = {
   block_on_exams: boolean;
   student_subgroup?: string | null;
   student_section?: string | null;
+  student_lab_batch?: "1" | "2" | null;
 };
 
 export function validateTripPreferences(value: TripPreferencesInput): string[] {

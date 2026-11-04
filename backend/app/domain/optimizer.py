@@ -21,12 +21,29 @@ from app.domain.models import (
 )
 
 
+def _sections_match(student_sec: Optional[str], session_sec: Optional[str]) -> bool:
+    if not student_sec or not session_sec:
+        return True
+    s_stud = re.sub(r"^(section|sec)\s*", "", student_sec.strip(), flags=re.IGNORECASE).strip().upper()
+    s_sess = re.sub(r"^(section|sec)\s*", "", session_sec.strip(), flags=re.IGNORECASE).strip().upper()
+    if s_stud == s_sess:
+        return True
+    # If student provided "H" and session is "CSE H" (or vice versa):
+    if len(s_stud) == 1 and re.search(r"\b" + re.escape(s_stud) + r"\b", s_sess):
+        return True
+    if len(s_sess) == 1 and re.search(r"\b" + re.escape(s_sess) + r"\b", s_stud):
+        return True
+    return False
+
+
 def generate_occurrences(
     semester: Semester,
     overrides: Iterable[ScheduleOverride] = (),
     student_subgroup: Optional[str] = None,
+    student_section: Optional[str] = None,
+    student_lab_batch: Optional[str] = None,
 ) -> list[tuple[date, AcademicSession]]:
-    """Expand weekly sessions, then apply date-level changes, timetable overrides, cutoffs, holidays, and subgroup filtering."""
+    """Expand weekly sessions, then apply date-level changes, timetable overrides, cutoffs, holidays, and lab batch/subgroup filtering."""
     # Build date-level timetable overrides and cutoff cancellations from semester events
     date_overrides: dict[date, Weekday] = {}
     cutoff_cancellations: dict[date, time] = {}
@@ -54,13 +71,38 @@ def generate_occurrences(
         week_index = offset // 7
         weekday = date_overrides.get(day, Weekday(day.strftime("%A").lower()))
         for session in semester.sessions:
-            # If student specified a subgroup (e.g. H2), exclude sessions explicitly for a different subgroup (e.g. H1)
-            effective_subgroup = session.subgroup
+            # 1. Parent section filtering: if student specified a section and session has a parent section
+            if student_section and session.parent_section:
+                if not _sections_match(student_section, session.parent_section):
+                    continue
+
+            # 2. Lab Batch & Subgroup filtering
+            effective_subgroup = session.original_subgroup or session.subgroup
             if not effective_subgroup and session.batch:
                 m = re.search(r"\b([A-Z][0-9]+)\b|\bbatch\s*[:#-]?\s*([A-Z0-9]+)\b", session.batch, re.IGNORECASE)
                 if m:
                     effective_subgroup = m.group(1) or m.group(2)
 
+            # Determine student lab batch (explicit or derived from student_subgroup)
+            effective_student_batch = student_lab_batch
+            if not effective_student_batch and student_subgroup:
+                sg_m = re.search(r"\b[A-Z]?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", student_subgroup, re.IGNORECASE)
+                if sg_m:
+                    effective_student_batch = sg_m.group(1) or sg_m.group(2)
+
+            # For practical sessions:
+            # - If lab_batch is "both", it applies to all students in the parent section.
+            # - If lab_batch is "1", it applies only to Batch 1 students.
+            # - If lab_batch is "2", it applies only to Batch 2 students.
+            # - If lab_batch is "unknown", it applies to all until confirmed.
+            if session.session_type == SessionType.PRACTICAL:
+                if effective_student_batch:
+                    if session.lab_batch == "1" and effective_student_batch == "2":
+                        continue
+                    if session.lab_batch == "2" and effective_student_batch == "1":
+                        continue
+
+            # Legacy exact subgroup comparison (e.g. H1 vs H2)
             if student_subgroup and effective_subgroup:
                 if effective_subgroup.casefold() != student_subgroup.casefold():
                     continue
@@ -118,7 +160,11 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
     first_start = max(prefs.earliest_departure, semester.start_date)
     last_return = min(prefs.latest_return, semester.end_date)
     occurrences = generate_occurrences(
-        semester, request.overrides, student_subgroup=prefs.student_subgroup
+        semester,
+        request.overrides,
+        student_subgroup=prefs.student_subgroup,
+        student_section=prefs.student_section,
+        student_lab_batch=prefs.student_lab_batch,
     )
 
     # Filter candidate events that represent actual assessments or exam constraints

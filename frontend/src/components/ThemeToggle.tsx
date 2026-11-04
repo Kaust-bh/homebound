@@ -71,8 +71,8 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
         onClick={() => selectTheme("light")}
         className={`grid h-7 w-7 place-items-center rounded-full transition ${
           theme === "light"
-            ? "bg-forest text-lime shadow-sm"
-            : "text-ink/60 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+            ? "bg-forest text-white shadow-xs dark:bg-lime dark:text-dark-bg"
+            : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
         }`}
         title="Light theme"
       >
@@ -86,8 +86,8 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
         onClick={() => selectTheme("system")}
         className={`grid h-7 w-7 place-items-center rounded-full transition ${
           theme === "system"
-            ? "bg-forest text-lime shadow-sm"
-            : "text-ink/60 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+            ? "bg-forest text-white shadow-xs dark:bg-lime dark:text-dark-bg"
+            : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
         }`}
         title="Follow system setting"
       >
@@ -101,8 +101,8 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
         onClick={() => selectTheme("dark")}
         className={`grid h-7 w-7 place-items-center rounded-full transition ${
           theme === "dark"
-            ? "bg-forest text-lime shadow-sm"
-            : "text-ink/60 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+            ? "bg-forest text-white shadow-xs dark:bg-lime dark:text-dark-bg"
+            : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
         }`}
         title="Dark theme"
       >

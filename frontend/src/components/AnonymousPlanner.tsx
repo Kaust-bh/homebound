@@ -62,6 +62,7 @@ export function AnonymousPlanner() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Student Section & Subgroup state (Phase 3)
+  const [studentLabBatch, setStudentLabBatch] = useState<"all" | "1" | "2">("all");
   const [studentSubgroup, setStudentSubgroup] = useState<string>("all");
   const [studentSection, setStudentSection] = useState<string>("");
 
@@ -199,6 +200,7 @@ export function AnonymousPlanner() {
       latest_return: latest,
       excluded_dates: excluded,
       block_on_exams: blockOnExams,
+      student_lab_batch: studentLabBatch !== "all" ? studentLabBatch : null,
       student_subgroup: studentSubgroup !== "all" ? studentSubgroup : null,
       student_section: studentSection || null,
     };
@@ -535,6 +537,8 @@ export function AnonymousPlanner() {
                   sessions={sessions}
                   onSessionsChange={setSessions}
                   onConfirm={() => setStep(3)}
+                  studentLabBatch={studentLabBatch}
+                  onLabBatchChange={setStudentLabBatch}
                   studentSubgroup={studentSubgroup}
                   onSubgroupChange={setStudentSubgroup}
                   studentSection={studentSection}
@@ -684,14 +688,17 @@ export function AnonymousPlanner() {
                     </div>
                   </div>
 
-                  {/* Student Subgroup indicator in step 3 */}
-                  {studentSubgroup !== "all" && (
+                  {/* Lab Batch / Subgroup indicator in step 3 */}
+                  {(studentLabBatch !== "all" || studentSubgroup !== "all") && (
                     <div className="rounded-xl border border-ink/10 bg-paper p-3 text-xs dark:border-white/10 dark:bg-dark-subtle">
                       <span className="font-semibold text-forest dark:text-lime">
                         Optimization Filter:
                       </span>{" "}
                       Evaluating your schedule specifically for{" "}
-                      <strong>Subgroup {studentSubgroup}</strong> (other practical subgroups are ignored).
+                      <strong>
+                        {studentLabBatch !== "all" ? `Batch ${studentLabBatch}` : `Subgroup ${studentSubgroup}`}
+                      </strong>{" "}
+                      {studentSection ? `in ${studentSection} ` : ""}(other practical batches are ignored).
                     </div>
                   )}
 
@@ -756,7 +763,12 @@ export function AnonymousPlanner() {
                     <span className="text-xs font-semibold uppercase tracking-wider text-forest dark:text-lime">
                       {result.calendar_name}
                     </span>
-                    {studentSubgroup !== "all" && (
+                    {studentLabBatch !== "all" && (
+                      <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold text-forest dark:bg-forest/30 dark:text-lime">
+                        Batch {studentLabBatch}
+                      </span>
+                    )}
+                    {studentLabBatch === "all" && studentSubgroup !== "all" && (
                       <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold text-forest dark:bg-forest/30 dark:text-lime">
                         Subgroup {studentSubgroup}
                       </span>

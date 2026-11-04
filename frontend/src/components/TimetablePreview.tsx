@@ -127,6 +127,8 @@ interface TimetablePreviewProps {
   sessions: SessionDraft[];
   onSessionsChange: (sessions: SessionDraft[]) => void;
   onConfirm: () => void;
+  studentLabBatch?: "all" | "1" | "2";
+  onLabBatchChange?: (batch: "all" | "1" | "2") => void;
   studentSubgroup?: string;
   onSubgroupChange?: (subgroup: string) => void;
   studentSection?: string;
@@ -137,6 +139,8 @@ export function TimetablePreview({
   sessions,
   onSessionsChange,
   onConfirm,
+  studentLabBatch = "all",
+  onLabBatchChange,
   studentSubgroup = "all",
   onSubgroupChange,
   studentSection = "",
@@ -146,14 +150,75 @@ export function TimetablePreview({
   const [editingSession, setEditingSession] = useState<SessionDraft | null>(null);
   const [isNewSession, setIsNewSession] = useState(false);
 
-  // Subgroups detected across all sessions
+  // Subgroups detected across practical sessions
   const detectedSubgroups = useMemo(() => {
     const set = new Set<string>();
     sessions.forEach((s) => {
-      if (s.subgroup) set.add(s.subgroup.toUpperCase());
+      if (s.session_type !== "practical") return;
+      const sg = s.original_subgroup || s.subgroup;
+      if (sg) set.add(sg.toUpperCase());
     });
     return Array.from(set).sort();
   }, [sessions]);
+
+  // Detected lab batches (1 and/or 2) across practical sessions
+  const detectedBatches = useMemo(() => {
+    const batches = new Set<"1" | "2">();
+    sessions.forEach((s) => {
+      if (s.session_type !== "practical") return;
+      if (s.lab_batch === "1" || s.lab_batch === "2") {
+        batches.add(s.lab_batch);
+      } else if (s.subgroup?.endsWith("1") || s.original_subgroup?.endsWith("1")) {
+        batches.add("1");
+      } else if (s.subgroup?.endsWith("2") || s.original_subgroup?.endsWith("2")) {
+        batches.add("2");
+      }
+    });
+    return Array.from(batches).sort();
+  }, [sessions]);
+
+  // Original subgroup labels mapped to Batch 1 and Batch 2 (e.g. H1/H2, A1/A2)
+  const originalSubgroupLabels = useMemo(() => {
+    let b1Label = "";
+    let b2Label = "";
+    sessions.forEach((s) => {
+      const sg = s.original_subgroup || s.subgroup || "";
+      if ((s.lab_batch === "1" || sg.endsWith("1")) && !b1Label && sg) {
+        b1Label = sg;
+      }
+      if ((s.lab_batch === "2" || sg.endsWith("2")) && !b2Label && sg) {
+        b2Label = sg;
+      }
+    });
+    return { b1: b1Label, b2: b2Label };
+  }, [sessions]);
+
+  // Practicals with missing or ambiguous batch information
+  const ambiguousPracticals = useMemo(() => {
+    return sessions.filter(
+      (s) =>
+        s.session_type === "practical" &&
+        (s.lab_batch === "unknown" ||
+          (!s.lab_batch && !s.subgroup && !s.batch) ||
+          s.warnings.some((w) => typeof w === "string" && w.toLowerCase().includes("batch")))
+    );
+  }, [sessions]);
+
+  function confirmPracticalBatch(sessionId: string, batch: "1" | "2" | "both") {
+    onSessionsChange(
+      sessions.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              lab_batch: batch,
+              warnings: s.warnings.filter(
+                (w) => typeof w === "string" && !w.toLowerCase().includes("batch")
+              ),
+            }
+          : s
+      )
+    );
+  }
 
   // Detected parent sections
   const detectedSections = useMemo(() => {
@@ -220,21 +285,38 @@ export function TimetablePreview({
     return errors;
   }, [sessions]);
 
-  // Filtered session check based on student subgroup
+  // Filtered session check based on student lab batch & subgroup
   const isSessionActiveForSubgroup = (session: SessionDraft): boolean => {
-    if (studentSubgroup === "all" || !studentSubgroup) return true;
-    if (!session.subgroup) return true; // shared across all students
-    return session.subgroup.toUpperCase() === studentSubgroup.toUpperCase();
+    // Universal Lab Batch check
+    if (studentLabBatch && studentLabBatch !== "all") {
+      if (session.session_type === "practical") {
+        if (session.lab_batch === "1" && studentLabBatch !== "1") return false;
+        if (session.lab_batch === "2" && studentLabBatch !== "2") return false;
+      }
+    }
+    // Subgroup filtering fallback
+    if (studentSubgroup && studentSubgroup !== "all") {
+      const effectiveSg = session.original_subgroup || session.subgroup;
+      if (effectiveSg && effectiveSg.toUpperCase() !== studentSubgroup.toUpperCase()) {
+        if (session.session_type === "practical") return false;
+      }
+    }
+    return true;
   };
 
   // Inline row updates
-  function updateSession(index: number, field: keyof SessionDraft, value: string) {
+  function updateSession(index: number, field: keyof SessionDraft, value: any) {
     onSessionsChange(
-      sessions.map((item, idx) =>
-        idx === index
-          ? { ...item, [field]: value || null, warnings: [] }
-          : item,
-      ),
+      sessions.map((item, idx) => {
+        if (idx !== index) return item;
+        const updated: SessionDraft = { ...item, [field]: value || null, warnings: [] };
+        if (field === "lab_batch") {
+          updated.warnings = item.warnings.filter(
+            (w) => typeof w === "string" && !w.toLowerCase().includes("batch")
+          );
+        }
+        return updated;
+      })
     );
   }
 
@@ -365,17 +447,69 @@ export function TimetablePreview({
           </div>
         </div>
 
-        {/* Practical Subgroup Filter Bar (Phase 3) */}
-        {detectedSubgroups.length > 0 && (
+        {/* Ambiguous practical sessions confirmation banner */}
+        {ambiguousPracticals.length > 0 && (
+          <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs dark:bg-amber-500/15">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" size={16} />
+              <div className="flex-1">
+                <strong className="text-amber-950 dark:text-amber-200">
+                  {ambiguousPracticals.length} Practical {ambiguousPracticals.length === 1 ? "Session Needs" : "Sessions Need"} Confirmation
+                </strong>
+                <p className="mt-1 text-amber-900/80 dark:text-amber-300/80">
+                  Some lab sessions don&apos;t specify whether they are for Batch 1 or Batch 2. Confirm your batch below so Homebound accurately calculates your attendance:
+                </p>
+                <div className="mt-3 space-y-2">
+                  {ambiguousPracticals.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 p-2.5 border border-amber-300/40 dark:bg-dark-surface dark:border-white/10"
+                    >
+                      <span className="font-semibold text-ink dark:text-dark-ink">
+                        {s.subject} ({s.day ? s.day.charAt(0).toUpperCase() + s.day.slice(1) : "Date"} {s.start_time?.slice(0, 5)}–{s.end_time?.slice(0, 5)})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => confirmPracticalBatch(s.id, "1")}
+                          className="rounded-lg bg-forest px-2.5 py-1 text-xs font-semibold text-lime shadow-2xs hover:bg-[#1b3b2e]"
+                        >
+                          Assign to Batch 1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmPracticalBatch(s.id, "2")}
+                          className="rounded-lg bg-forest px-2.5 py-1 text-xs font-semibold text-lime shadow-2xs hover:bg-[#1b3b2e]"
+                        >
+                          Assign to Batch 2
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmPracticalBatch(s.id, "both")}
+                          className="rounded-lg border border-ink/15 px-2.5 py-1 text-xs font-medium text-ink hover:bg-paper dark:border-white/15 dark:text-dark-ink"
+                        >
+                          Applies to Both
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Universal Lab Batch Filter Bar */}
+        {(metrics.practicals > 0 && (detectedBatches.length > 0 || detectedSubgroups.length > 0)) && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink/10 bg-white p-3 dark:border-white/10 dark:bg-dark-subtle">
             <div className="flex items-center gap-2">
               <Users size={16} className="text-forest dark:text-lime" />
               <div>
                 <span className="text-xs font-bold text-ink dark:text-dark-ink">
-                  Your Practical Subgroup
+                  Your Lab Batch
                 </span>
                 <p className="text-[11px] text-ink/70 dark:text-dark-muted">
-                  MIT Manipal lab batches (e.g. H1/H2). Select yours so optimization skips the other subgroup&apos;s labs.
+                  Standardized lab subgroups (Batch 1 / Batch 2). Select your batch so optimization skips the other batch&apos;s practicals.
                 </p>
               </div>
             </div>
@@ -383,29 +517,46 @@ export function TimetablePreview({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onSubgroupChange?.("all")}
+                onClick={() => {
+                  onLabBatchChange?.("all");
+                  onSubgroupChange?.("all");
+                }}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                  studentSubgroup === "all" || !studentSubgroup
+                  (studentLabBatch === "all" || !studentLabBatch) && (studentSubgroup === "all" || !studentSubgroup)
                     ? "bg-forest text-lime shadow-2xs"
                     : "border border-ink/10 bg-paper text-ink/70 hover:text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-muted dark:hover:text-dark-ink"
                 }`}
               >
-                All Sessions
+                All Classes
               </button>
-              {detectedSubgroups.map((sg) => (
-                <button
-                  key={sg}
-                  type="button"
-                  onClick={() => onSubgroupChange?.(sg)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                    studentSubgroup.toUpperCase() === sg.toUpperCase()
-                      ? "bg-forest text-lime shadow-2xs"
-                      : "border border-ink/10 bg-paper text-ink/70 hover:text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-muted dark:hover:text-dark-ink"
-                  }`}
-                >
-                  Subgroup {sg}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  onLabBatchChange?.("1");
+                  onSubgroupChange?.(originalSubgroupLabels.b1 || "1");
+                }}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  studentLabBatch === "1"
+                    ? "bg-forest text-lime shadow-2xs"
+                    : "border border-ink/10 bg-paper text-ink/70 hover:text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-muted dark:hover:text-dark-ink"
+                }`}
+              >
+                Batch 1
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onLabBatchChange?.("2");
+                  onSubgroupChange?.(originalSubgroupLabels.b2 || "2");
+                }}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  studentLabBatch === "2"
+                    ? "bg-forest text-lime shadow-2xs"
+                    : "border border-ink/10 bg-paper text-ink/70 hover:text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-muted dark:hover:text-dark-ink"
+                }`}
+              >
+                Batch 2
+              </button>
             </div>
           </div>
         )}
@@ -523,8 +674,13 @@ export function TimetablePreview({
                                   <span>
                                     {session.start_time?.slice(0, 5)}–{session.end_time?.slice(0, 5)}
                                   </span>
-                                  {session.subgroup && (
-                                    <span className="font-bold">[{session.subgroup}]</span>
+                                  {(session.lab_batch === "1" || session.lab_batch === "2") && (
+                                    <span className="font-bold">
+                                      [{session.lab_batch === "1" ? "Batch 1" : "Batch 2"}]
+                                    </span>
+                                  )}
+                                  {session.lab_batch === "both" && (
+                                    <span className="font-bold">[All Batches]</span>
                                   )}
                                   {session.room && (
                                     <span className="truncate max-w-[45px]">{session.room}</span>
@@ -567,6 +723,7 @@ export function TimetablePreview({
                 <th className="p-3 font-semibold">Day</th>
                 <th className="p-3 font-semibold">Start</th>
                 <th className="p-3 font-semibold">End</th>
+                <th className="p-3 font-semibold">Lab Batch</th>
                 <th className="p-3 font-semibold">Subgroup</th>
                 <th className="p-3 font-semibold">Room</th>
                 <th className="p-3 font-semibold text-right">Action</th>
@@ -640,13 +797,28 @@ export function TimetablePreview({
                       />
                     </td>
                     <td className="p-2.5">
+                      <select
+                        value={session.lab_batch ?? (session.session_type === "practical" ? "unknown" : "both")}
+                        onChange={(e) => updateSession(index, "lab_batch", e.target.value)}
+                        className="rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                        aria-label={`Lab batch for row ${index + 1}`}
+                      >
+                        <option value="both">Both</option>
+                        <option value="1">Batch 1</option>
+                        <option value="2">Batch 2</option>
+                        <option value="unknown">Unknown</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
                       <input
                         type="text"
-                        value={session.subgroup ?? ""}
-                        onChange={(e) =>
-                          updateSession(index, "subgroup", e.target.value.toUpperCase())
-                        }
-                        placeholder="All"
+                        value={session.original_subgroup ?? session.subgroup ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value.toUpperCase();
+                          updateSession(index, "original_subgroup", val);
+                          updateSession(index, "subgroup", val);
+                        }}
+                        placeholder="Source code"
                         className="w-16 rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                         aria-label={`Subgroup for row ${index + 1}`}
                       />
@@ -821,9 +993,9 @@ export function TimetablePreview({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div>
-                  <label className="block font-semibold">Room / Lab</label>
+                  <label className="block text-xs font-semibold text-ink dark:text-dark-ink">Room / Lab</label>
                   <input
                     type="text"
                     value={editingSession.room || ""}
@@ -831,12 +1003,12 @@ export function TimetablePreview({
                       setEditingSession({ ...editingSession, room: e.target.value })
                     }
                     placeholder="e.g. AB5 304"
-                    className="mt-1"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold">Section</label>
+                  <label className="block text-xs font-semibold text-ink dark:text-dark-ink">Section</label>
                   <input
                     type="text"
                     value={editingSession.parent_section || ""}
@@ -846,24 +1018,44 @@ export function TimetablePreview({
                         parent_section: e.target.value,
                       })
                     }
-                    placeholder="e.g. H"
-                    className="mt-1"
+                    placeholder="e.g. Section H"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold">Subgroup</label>
-                  <input
-                    type="text"
-                    value={editingSession.subgroup || ""}
+                  <label className="block text-xs font-semibold text-ink dark:text-dark-ink">Lab Batch</label>
+                  <select
+                    value={editingSession.lab_batch || (editingSession.session_type === "practical" ? "unknown" : "both")}
                     onChange={(e) =>
                       setEditingSession({
                         ...editingSession,
+                        lab_batch: e.target.value as any,
+                      })
+                    }
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-2 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                  >
+                    <option value="both">Both Batches</option>
+                    <option value="1">Batch 1</option>
+                    <option value="2">Batch 2</option>
+                    <option value="unknown">Unknown</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-ink dark:text-dark-ink">Subgroup</label>
+                  <input
+                    type="text"
+                    value={editingSession.original_subgroup || editingSession.subgroup || ""}
+                    onChange={(e) =>
+                      setEditingSession({
+                        ...editingSession,
+                        original_subgroup: e.target.value.toUpperCase(),
                         subgroup: e.target.value.toUpperCase(),
                       })
                     }
-                    placeholder="e.g. H1 / H2"
-                    className="mt-1"
+                    placeholder="Source code"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   />
                 </div>
               </div>

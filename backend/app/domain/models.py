@@ -72,8 +72,68 @@ class AcademicSession(BaseModel):
     batch: Optional[str] = None
     parent_section: Optional[str] = None
     subgroup: Optional[str] = None
+    lab_batch: Optional[Literal["1", "2", "both", "unknown"]] = None
+    original_subgroup: Optional[str] = None
     weeks: Optional[list[int]] = None
     week_offset: Optional[Literal[0, 1]] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_batch_and_subgroup(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+
+        # Normalize and populate lab_batch, original_subgroup, parent_section if needed
+        subgroup = data.get("subgroup")
+        batch = data.get("batch")
+        lab_batch = data.get("lab_batch")
+        original_subgroup = data.get("original_subgroup")
+        parent_section = data.get("parent_section")
+        session_type = data.get("session_type")
+
+        # Normalize explicit lab_batch if string
+        if isinstance(lab_batch, str):
+            norm_lb = lab_batch.strip().lower()
+            if norm_lb in ("1", "batch 1", "batch-1", "b1"):
+                data["lab_batch"] = "1"
+            elif norm_lb in ("2", "batch 2", "batch-2", "b2"):
+                data["lab_batch"] = "2"
+            elif norm_lb in ("both", "all", "all batches", "shared"):
+                data["lab_batch"] = "both"
+            elif norm_lb in ("unknown", "unspecified", "tbd"):
+                data["lab_batch"] = "unknown"
+
+        # Derive from subgroup or batch if lab_batch not explicitly set
+        effective_sg = original_subgroup or subgroup or batch
+        if effective_sg and isinstance(effective_sg, str) and not data.get("lab_batch"):
+            sg_clean = effective_sg.strip()
+            # Check pattern like H1, A1, B1, Batch 1
+            import re
+            m = re.search(r"\b([A-Z])?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", sg_clean, re.IGNORECASE)
+            if m:
+                digit = m.group(2) or m.group(3)
+                data["lab_batch"] = digit
+                if not data.get("original_subgroup"):
+                    data["original_subgroup"] = sg_clean
+                letter = m.group(1)
+                if letter and not parent_section:
+                    data["parent_section"] = f"Section {letter.upper()}"
+            elif sg_clean.lower() in ("both", "all", "whole class"):
+                data["lab_batch"] = "both"
+
+        # Auto-set original_subgroup if subgroup is provided
+        if subgroup and not data.get("original_subgroup"):
+            data["original_subgroup"] = subgroup
+        # Auto-set subgroup if not provided but original_subgroup exists
+        if not subgroup and data.get("original_subgroup"):
+            data["subgroup"] = data.get("original_subgroup")
+
+        # For non-practicals, default to "both" if lab_batch is unset
+        st_val = str(session_type).lower() if session_type else ""
+        if "practical" not in st_val and not data.get("lab_batch"):
+            data["lab_batch"] = "both"
+
+        return data
 
     @model_validator(mode="after")
     def validate_schedule(self) -> AcademicSession:
@@ -186,6 +246,38 @@ class TripPreferences(BaseModel):
     max_results: int = Field(default=5, ge=1, le=5)
     student_subgroup: Optional[str] = None
     student_section: Optional[str] = None
+    student_lab_batch: Optional[Literal["1", "2"]] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_student_preferences(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+
+        student_subgroup = data.get("student_subgroup")
+        student_lab_batch = data.get("student_lab_batch")
+        student_section = data.get("student_section")
+
+        # Normalize student_lab_batch
+        if isinstance(student_lab_batch, str):
+            lb_str = student_lab_batch.strip().lower()
+            if lb_str in ("1", "batch 1", "b1"):
+                data["student_lab_batch"] = "1"
+            elif lb_str in ("2", "batch 2", "b2"):
+                data["student_lab_batch"] = "2"
+            else:
+                data["student_lab_batch"] = None
+
+        # Derive lab batch from student_subgroup if present (e.g. "H1", "A2", "Batch 1")
+        if student_subgroup and isinstance(student_subgroup, str) and not data.get("student_lab_batch"):
+            sg = student_subgroup.strip()
+            import re
+            m = re.search(r"\b[A-Z]?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", sg, re.IGNORECASE)
+            if m:
+                digit = m.group(1) or m.group(2)
+                data["student_lab_batch"] = digit
+
+        return data
 
     @model_validator(mode="after")
     def validate_window(self) -> TripPreferences:

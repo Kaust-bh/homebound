@@ -18,9 +18,13 @@ describe("AI timetable extraction prompt", () => {
       "Type",
       "Room",
       "Faculty",
-      "Batch",
+      "Section",
+      "Lab_Batch",
+      "Original_Subgroup",
     ]);
-    expect(TIMETABLE_CSV_HEADER_ROW).toBe("Subject,Code,Day,Start,End,Type,Room,Faculty,Batch");
+    expect(TIMETABLE_CSV_HEADER_ROW).toBe(
+      "Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup"
+    );
   });
 
   it("provides active URLs for ChatGPT, Gemini, and Claude", () => {
@@ -36,7 +40,7 @@ describe("AI timetable extraction prompt", () => {
     }
   });
 
-  it("generates an extraction prompt satisfying all parser and reliability rules", () => {
+  it("generates an extraction prompt satisfying all parser, lab batch, and reliability rules", () => {
     const prompt = getTimetableExtractionPrompt();
 
     // Contains header row
@@ -65,10 +69,17 @@ describe("AI timetable extraction prompt", () => {
     expect(prompt).toMatch(/Practical/i);
     expect(prompt).toMatch(/Lab/i);
 
-    // Optional metadata
-    expect(prompt).toMatch(/Room/i);
-    expect(prompt).toMatch(/Faculty/i);
-    expect(prompt).toMatch(/Batch/i);
+    // Universal Batch 1 & Batch 2 terminology
+    expect(prompt).toMatch(/Batch 1/i);
+    expect(prompt).toMatch(/Batch 2/i);
+    expect(prompt).toMatch(/Section/i);
+    expect(prompt).toMatch(/Lab_Batch/i);
+    expect(prompt).toMatch(/Original_Subgroup/i);
+
+    // Student interaction & confirmation rules
+    expect(prompt).toMatch(/Are you in Batch 1 or Batch 2\?/i);
+    expect(prompt).toMatch(/H1\/H2|A1\/A2/i);
+    expect(prompt).toMatch(/never infer/i);
 
     // Strict validation - never invent info
     expect(prompt).toMatch(/never invent|do not guess/i);
@@ -87,12 +98,13 @@ describe("AI timetable extraction prompt", () => {
 
     for (const line of lines.slice(1)) {
       const columns = line.split(",");
-      // Must have at least 9 columns (since header has 9)
-      expect(columns.length).toBe(9);
+      // Must have at least 11 columns (since header has 11)
+      expect(columns.length).toBe(11);
       expect(columns[0].trim().length).toBeGreaterThan(0); // Subject
       expect(columns[2].trim().length).toBeGreaterThan(0); // Day
       expect(columns[3].trim()).toMatch(/^\d{2}:\d{2}$/); // Start
       expect(columns[4].trim()).toMatch(/^\d{2}:\d{2}$/); // End
+      expect(["1", "2", "both", "unknown"]).toContain(columns[9].trim()); // Lab_Batch
     }
   });
 });

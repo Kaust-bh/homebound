@@ -1,6 +1,7 @@
 import { ArrowDownRight, ArrowRight, CalendarDays, CircleCheck, Clock3, Plane, ShieldCheck } from "lucide-react";
 import { AnonymousPlanner } from "@/components/AnonymousPlanner";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { SiteFooter } from "@/components/SiteFooter";
 
 const steps = [
   { number: "01", title: "Bring your schedule", detail: "Upload your timetable and academic calendar. You review every detail before it counts." },
@@ -185,18 +186,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <footer className="border-t border-ink/10 dark:border-white/10">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-6 py-7 text-xs text-ink/70 sm:flex-row sm:items-center sm:justify-between lg:px-10 dark:text-dark-muted">
-          <a href="#top" className="flex items-center gap-2 font-semibold text-ink dark:text-dark-ink">
-            <span className="grid h-7 w-7 place-items-center rounded-lg bg-forest text-lime">
-              <Plane size={14} />
-            </span>
-            homebound
-          </a>
-          <span>Go home. Miss less.</span>
-          <span>Made for the moments that matter.</span>
-        </div>
-      </footer>
+      <SiteFooter />
     </main>
   );
 }

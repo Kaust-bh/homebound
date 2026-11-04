@@ -192,12 +192,12 @@ def test_timetable_extraction_records_are_drafts_until_verified() -> None:
 
 def test_ai_prompt_csv_schema_and_sample_parses_cleanly() -> None:
     csv_text = (
-        "Subject,Code,Day,Start,End,Type,Room,Faculty,Batch\n"
-        "Computer Systems,CS201,Monday,09:00,10:30,Lecture,Hall A,Dr. Ada Lovelace,\n"
-        "Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 3,Prof. Alan Turing,Batch B1\n"
-        "Linear Algebra,MATH205,Wednesday,11:00,12:00,Tutorial,Room 102,Dr. Carl Gauss,\n"
-        "Computer Networks,CS203,Thursday,10:00,11:30,Lecture,Hall B,Dr. Claude Shannon,\n"
-        "Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Group A\n"
+        "Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup\n"
+        "Computer Systems,CS201,Monday,09:00,10:30,Lecture,Hall A,Dr. Ada Lovelace,Section H,both,\n"
+        "Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 3,Prof. Alan Turing,Section H,1,H1\n"
+        "Linear Algebra,MATH205,Wednesday,11:00,12:00,Tutorial,Room 102,Dr. Carl Gauss,Section H,both,\n"
+        "Computer Networks,CS203,Thursday,10:00,11:30,Lecture,Hall B,Dr. Claude Shannon,Section H,both,\n"
+        "Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Section A,1,Group A\n"
     )
     result = extract_file("ai_timetable.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
     assert len(result.sessions) == 5
@@ -223,7 +223,9 @@ def test_ai_prompt_csv_schema_and_sample_parses_cleanly() -> None:
     assert s2.session_type == SessionType.PRACTICAL
     assert s2.room == "Lab 3"
     assert s2.faculty == "Prof. Alan Turing"
-    assert s2.batch == "Batch B1"
+    assert s2.parent_section == "Section H"
+    assert s2.lab_batch == "1"
+    assert s2.original_subgroup == "H1"
 
     s3 = result.sessions[2]
     assert s3.subject == "Linear Algebra"
@@ -252,4 +254,37 @@ def test_ai_prompt_csv_schema_and_sample_parses_cleanly() -> None:
     assert s5.session_type == SessionType.PRACTICAL
     assert s5.room == "Lab 1"
     assert s5.faculty == "Dr. Grace Hopper"
-    assert s5.batch == "Group A"
+    assert s5.parent_section == "Section A"
+    assert s5.lab_batch == "1"
+    assert s5.original_subgroup == "Group A"
+
+
+def test_extraction_with_section_lab_batch_and_original_subgroup() -> None:
+    csv_text = (
+        "Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup\n"
+        "Data Structures,CS101,Monday,09:00,10:00,Lecture,AB5 201,Dr. Rao,Section H,both,\n"
+        "Data Structures Lab,CS102,Tuesday,14:00,16:00,Practical,Lab 1,Dr. Rao,Section H,1,H1\n"
+        "Data Structures Lab,CS102,Tuesday,16:00,18:00,Practical,Lab 2,Dr. Rao,Section H,2,H2\n"
+        "Physics Lab,PH102,Wednesday,14:00,16:00,Practical,Physics Lab,Dr. Bose,Section H,unknown,\n"
+    )
+    result = extract_file("v21_timetable.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
+    assert len(result.sessions) == 4
+
+    s1, s2, s3, s4 = result.sessions
+    # Lecture: both batches
+    assert s1.parent_section == "Section H"
+    assert s1.lab_batch == "both"
+
+    # Lab 1: Batch 1, subgroup H1
+    assert s2.parent_section == "Section H"
+    assert s2.lab_batch == "1"
+    assert s2.original_subgroup == "H1"
+
+    # Lab 2: Batch 2, subgroup H2
+    assert s3.parent_section == "Section H"
+    assert s3.lab_batch == "2"
+    assert s3.original_subgroup == "H2"
+
+    # Lab 4: Unknown batch, emits ambiguous_lab_batch warning
+    assert s4.lab_batch == "unknown"
+    assert any(w.code == "ambiguous_lab_batch" for w in result.warnings)

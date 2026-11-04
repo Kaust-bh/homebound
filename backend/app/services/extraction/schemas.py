@@ -50,6 +50,8 @@ class SessionDraft(BaseModel):
     batch: Optional[str] = None
     parent_section: Optional[str] = None
     subgroup: Optional[str] = None
+    lab_batch: Optional[str] = None
+    original_subgroup: Optional[str] = None
     confidence: Optional[str] = "high"
     notes: Optional[str] = None
     source: Optional[SourceReference] = None
