@@ -157,12 +157,6 @@ class AcademicEvent(Base):
     start_time: Mapped[time | None] = mapped_column(Time)
     end_time: Mapped[time | None] = mapped_column(Time)
     description: Mapped[str | None] = mapped_column(String(2000))
-    student_impact: Mapped[str | None] = mapped_column(String(64))
-    session_cutoff_time: Mapped[time | None] = mapped_column(Time)
-    timetable_override: Mapped[str | None] = mapped_column(String(32))
-    notes: Mapped[str | None] = mapped_column(String(2000))
-    source: Mapped[str | None] = mapped_column(String(500))
-    is_tentative: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     semester: Mapped[Semester] = relationship(back_populates="events")
