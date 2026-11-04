@@ -77,6 +77,12 @@ def test_mit_calendar_has_all_45_events_and_columns(client: TestClient) -> None:
     assert utsav["end_date"] == "2027-04-09"
     assert utsav["student_impact"] == "normal_timetable"
 
+    # Check 5: Odd semester End-semester Exams run 14 Nov 2026 to 28 Nov 2026 inclusive
+    odd_endsem = next(e for e in events if e["id"] == "mit-2026-27-018")
+    assert odd_endsem["start_date"] == "2026-11-14"
+    assert odd_endsem["end_date"] == "2026-11-28"
+    assert odd_endsem["student_impact"] == "exam_constraint"
+
     # Check columns are intact across events
     cutoffs = [e for e in events if e.get("session_cutoff_time") is not None]
     assert len(cutoffs) == 2  # Tech Tatva & Revels
@@ -929,3 +935,98 @@ def test_database_contains_exactly_one_active_mit_manipal_calendar() -> None:
         assert active_count == 1
     finally:
         session_gen.close()
+
+
+def test_odd_semester_endsem_exams_nov_14_to_nov_28_inclusive(client: TestClient) -> None:
+    """Verify that Odd semester End-semester Exams run 14 Nov to 28 Nov 2026, inclusive.
+
+    - 14 Nov 2026 is an exam day and is blocked when block_on_exams=True.
+    - 28 Nov 2026 is an exam day and is blocked when block_on_exams=True.
+    - Full inclusive range 14 Nov to 28 Nov is blocked when block_on_exams=True.
+    - Windows after 28 Nov (e.g. 29-30 Nov) are not blocked by endsems.
+    """
+    lec = AcademicSession(
+        id="s-daily-lec",
+        subject="Daily Engineering Lecture",
+        session_type=SessionType.LECTURE,
+        day=Weekday.MONDAY,
+        start_time=time(10, 0),
+        end_time=time(11, 0),
+    )
+    sessions_payload = [lec.model_dump(mode="json")]
+
+    # 1. Travel window covering the start day (14 Nov 2026)
+    res_start = client.post(
+        "/api/optimize/anonymous",
+        json={
+            "sessions": sessions_payload,
+            "preferences": {
+                "duration_days": 2,
+                "earliest_departure": "2026-11-13",
+                "latest_return": "2026-11-15",
+                "block_on_exams": True,
+            },
+        },
+    )
+    assert res_start.status_code == 200
+    data_start = res_start.json()
+    for rec in data_start["recommendations"]:
+        dep = date.fromisoformat(rec["departure_date"])
+        ret = date.fromisoformat(rec["return_date"])
+        assert not (dep <= date(2026, 11, 14) <= ret), f"Window {dep} to {ret} improperly allowed on 14 Nov exam day"
+
+    # 2. Travel window covering the end day (28 Nov 2026)
+    res_end = client.post(
+        "/api/optimize/anonymous",
+        json={
+            "sessions": sessions_payload,
+            "preferences": {
+                "duration_days": 2,
+                "earliest_departure": "2026-11-27",
+                "latest_return": "2026-11-29",
+                "block_on_exams": True,
+            },
+        },
+    )
+    assert res_end.status_code == 200
+    data_end = res_end.json()
+    for rec in data_end["recommendations"]:
+        dep = date.fromisoformat(rec["departure_date"])
+        ret = date.fromisoformat(rec["return_date"])
+        assert not (dep <= date(2026, 11, 28) <= ret), f"Window {dep} to {ret} improperly allowed on 28 Nov exam day"
+
+    # 3. Direct window on 28 Nov specifically (28 Nov to 29 Nov) with block_on_exams=True must have 0 eligible recommendations
+    res_exact_28 = client.post(
+        "/api/optimize/anonymous",
+        json={
+            "sessions": sessions_payload,
+            "preferences": {
+                "duration_days": 2,
+                "earliest_departure": "2026-11-28",
+                "latest_return": "2026-11-29",
+                "block_on_exams": True,
+            },
+        },
+    )
+    assert res_exact_28.status_code == 200
+    assert len(res_exact_28.json()["recommendations"]) == 0
+    assert res_exact_28.json()["windows_rejected"] > 0
+
+    # 4. Travel window starting immediately after endsems (29 Nov to 30 Nov) must NOT be blocked by endsems
+    res_after = client.post(
+        "/api/optimize/anonymous",
+        json={
+            "sessions": sessions_payload,
+            "preferences": {
+                "duration_days": 2,
+                "earliest_departure": "2026-11-29",
+                "latest_return": "2026-11-30",
+                "block_on_exams": True,
+            },
+        },
+    )
+    assert res_after.status_code == 200
+    data_after = res_after.json()
+    assert len(data_after["recommendations"]) == 1
+    assert data_after["recommendations"][0]["departure_date"] == "2026-11-29"
+    assert data_after["recommendations"][0]["eligible"] is True

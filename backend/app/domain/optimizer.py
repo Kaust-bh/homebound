@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, time, timedelta
 from typing import Iterable
 
@@ -21,9 +22,11 @@ from app.domain.models import (
 
 
 def generate_occurrences(
-    semester: Semester, overrides: Iterable[ScheduleOverride] = ()
+    semester: Semester,
+    overrides: Iterable[ScheduleOverride] = (),
+    student_subgroup: Optional[str] = None,
 ) -> list[tuple[date, AcademicSession]]:
-    """Expand weekly sessions, then apply date-level changes, timetable overrides, cutoffs and holidays."""
+    """Expand weekly sessions, then apply date-level changes, timetable overrides, cutoffs, holidays, and subgroup filtering."""
     # Build date-level timetable overrides and cutoff cancellations from semester events
     date_overrides: dict[date, Weekday] = {}
     cutoff_cancellations: dict[date, time] = {}
@@ -51,6 +54,17 @@ def generate_occurrences(
         week_index = offset // 7
         weekday = date_overrides.get(day, Weekday(day.strftime("%A").lower()))
         for session in semester.sessions:
+            # If student specified a subgroup (e.g. H2), exclude sessions explicitly for a different subgroup (e.g. H1)
+            effective_subgroup = session.subgroup
+            if not effective_subgroup and session.batch:
+                m = re.search(r"\b([A-Z][0-9]+)\b|\bbatch\s*[:#-]?\s*([A-Z0-9]+)\b", session.batch, re.IGNORECASE)
+                if m:
+                    effective_subgroup = m.group(1) or m.group(2)
+
+            if student_subgroup and effective_subgroup:
+                if effective_subgroup.casefold() != student_subgroup.casefold():
+                    continue
+
             if session.day is not None and session.day == weekday:
                 if session.weeks is not None and week_index not in session.weeks:
                     continue
@@ -103,7 +117,9 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
     prefs = request.preferences
     first_start = max(prefs.earliest_departure, semester.start_date)
     last_return = min(prefs.latest_return, semester.end_date)
-    occurrences = generate_occurrences(semester, request.overrides)
+    occurrences = generate_occurrences(
+        semester, request.overrides, student_subgroup=prefs.student_subgroup
+    )
 
     # Filter candidate events that represent actual assessments or exam constraints
     candidate_events: list[AcademicEvent] = []
@@ -257,8 +273,18 @@ def _explanation(missed: list[MissedSession], score: float, conflicts: list[str]
         return "Conflicts with hard-constraint examination(s): " + ", ".join(sorted(conflicts)) + "."
     if not missed:
         return "No scheduled academic commitments fall within this window (weighted penalty 0)."
-    labels = f"{len(missed)} scheduled commitment(s)" \
-        f" including {sum(item.session_type == SessionType.PRACTICAL for item in missed)} practical(s)"
+    counts = _counts(missed)
+    parts = []
+    if counts[SessionType.LECTURE]:
+        parts.append(f"{counts[SessionType.LECTURE]} lecture(s)")
+    if counts[SessionType.PRACTICAL]:
+        parts.append(f"{counts[SessionType.PRACTICAL]} practical(s)")
+    if counts[SessionType.TUTORIAL]:
+        parts.append(f"{counts[SessionType.TUTORIAL]} tutorial(s)")
+    assessments = counts[SessionType.QUIZ] + counts[SessionType.ASSIGNMENT] + counts[SessionType.EXAMINATION]
+    if assessments:
+        parts.append(f"{assessments} assessment(s)")
+    labels = ", ".join(parts) if parts else f"{len(missed)} scheduled commitment(s)"
     return f"Misses {labels}; weighted academic penalty is {score:g}. Lower is better."
 
 

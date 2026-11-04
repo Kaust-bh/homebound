@@ -28,6 +28,10 @@ export interface SessionDraft {
   room?: string | null;
   faculty?: string | null;
   batch?: string | null;
+  parent_section?: string | null;
+  subgroup?: string | null;
+  confidence?: "high" | "medium" | "low" | null;
+  notes?: string | null;
   source?: SourceReference | null;
   warnings: string[];
 }

@@ -28,22 +28,70 @@ HEADER_ALIASES = {
     "type": {"type", "session type", "class type", "activity"},
     "room": {"room", "venue", "location"},
     "faculty": {"faculty", "teacher", "instructor"},
-    "batch": {"batch", "section", "group"},
+    "batch": {"batch", "section", "group", "subgroup"},
 }
 
 CODE_RE = re.compile(r"\b[A-Z]{2,}[A-Z0-9-]*\s?\d{2,4}[A-Z]?(?:-\d+)?\b", re.IGNORECASE)
 ROOM_RE = re.compile(r"\b(?:room|rm|venue)\s*[:#-]?\s*([A-Z0-9-]+)\b", re.IGNORECASE)
 FACULTY_RE = re.compile(r"\b(?:faculty|teacher|instructor)\s*[:#-]?\s*([A-Z .'-]+)", re.IGNORECASE)
-BATCH_RE = re.compile(r"\b(?:batch|section|group)\s*[:#-]?\s*([A-Z0-9-]+)\b", re.IGNORECASE)
-TYPE_TAG_RE = re.compile(r"\b(lecture|lec|tutorial|tut|practical|prac|lab|quiz|exam|examination|midterm|assignment)\b", re.IGNORECASE)
+BATCH_RE = re.compile(r"\b(?:batch|section|group|subgroup)\s*[:#-]?\s*([A-Z0-9-]+)\b", re.IGNORECASE)
+SUBGROUP_EXPLICIT_RE = re.compile(r"\b([A-Z][1-9])\b", re.IGNORECASE)  # e.g. H1, H2, A1, B2
+SECTION_EXPLICIT_RE = re.compile(
+    r"\b(?:section|sec)\s*[:#-]?\s*([A-Z0-9]+)\b|\b(?:CSE|IT|CCE|ECE|EEE|MECH|CIVIL|AIML|DSE)\s+([A-Z])\b",
+    re.IGNORECASE,
+)
+TYPE_TAG_RE = re.compile(
+    r"\b(lecture|lec|tutorial|tut|practical|prac|lab|quiz|exam|examination|midterm|assignment)\b",
+    re.IGNORECASE,
+)
 LETTER_TYPE_TAG_RE = re.compile(r"\(([LTP])\)", re.IGNORECASE)
 
 
 def extract_timetable(document: ParsedDocument) -> tuple[list[SessionDraft], list[ExtractionWarning]]:
-    warnings = [ExtractionWarning(code="pdf_page", message=message) for message in document.warnings]
+    """Multi-pass timetable extraction pipeline.
+
+    Pass 1: Primary structural extraction (tabular long-format or matrix grid).
+    Pass 2: Independent verification pass scanning raw text and cells directly.
+    Pass 3: Reconciliation, discrepancy detection, overlap analysis, and confidence scoring.
+    """
+    initial_warnings = [ExtractionWarning(code="pdf_page", message=message) for message in document.warnings]
+
+    # PASS 1: Structural extraction
+    pass1_sessions, pass1_warnings = _extract_pass_1(document)
+
+    # PASS 2: Independent verification pass
+    pass2_sessions = _extract_pass_2_independent(document)
+
+    # PASS 3: Reconciliation and multi-pass validation
+    final_sessions, reconciled_warnings = _reconcile_and_verify(
+        pass1_sessions, pass2_sessions, document
+    )
+
+    all_warnings = initial_warnings + pass1_warnings + reconciled_warnings
+
+    if not final_sessions:
+        all_warnings.append(
+            ExtractionWarning(
+                code="layout_unrecognized",
+                message="No timetable rows were recognized. Add entries manually or check that the document has selectable text.",
+            )
+        )
+
+    # Unique sequential numbering for stable DOM rendering
+    final_sessions = [
+        session.model_copy(update={"id": f"session-{index:04d}"})
+        for index, session in enumerate(final_sessions, start=1)
+    ]
+    return final_sessions, all_warnings
+
+
+def _extract_pass_1(document: ParsedDocument) -> tuple[list[SessionDraft], list[ExtractionWarning]]:
+    """Pass 1: Structured table and matrix grid parsing."""
     sessions: list[SessionDraft] = []
+    warnings: list[ExtractionWarning] = []
     handled_rows: set[int] = set()
 
+    # 1. Long columnar format
     for index, row in enumerate(document.rows):
         header = _header_map(row.cells)
         if _is_long_format(header):
@@ -58,6 +106,7 @@ def extract_timetable(document: ParsedDocument) -> tuple[list[SessionDraft], lis
                 handled_rows.add(next_index)
                 next_index += 1
 
+    # 2. Matrix grid format
     for index, row in enumerate(document.rows):
         if index in handled_rows:
             continue
@@ -66,14 +115,22 @@ def extract_timetable(document: ParsedDocument) -> tuple[list[SessionDraft], lis
         if len(day_columns) < 2:
             continue
         table_was_used = False
-        time_column = next((i for i, value in enumerate(row.cells)
-                            if normalize_label(value) in {"time", "timing", "time slot", "period"}), 0)
-        for data_index, data_row in enumerate(document.rows[index + 1:], start=index + 1):
+        time_column = next(
+            (
+                i
+                for i, value in enumerate(row.cells)
+                if normalize_label(value) in {"time", "timing", "time slot", "period"}
+            ),
+            0,
+        )
+        for data_index, data_row in enumerate(document.rows[index + 1 :], start=index + 1):
             if _header_map(data_row.cells):
                 break
             if all(not cell.strip() for cell in data_row.cells):
                 continue
-            row_times = parse_time_ranges(data_row.cells[time_column] if time_column < len(data_row.cells) else "")
+            row_times = parse_time_ranges(
+                data_row.cells[time_column] if time_column < len(data_row.cells) else ""
+            )
             if not row_times:
                 for cell in data_row.cells:
                     start, end = parse_time_range(cell)
@@ -94,6 +151,7 @@ def extract_timetable(document: ParsedDocument) -> tuple[list[SessionDraft], lis
         if table_was_used:
             handled_rows.add(index)
 
+    # 3. Line-based weekday entries
     for index, row in enumerate(document.rows):
         if index in handled_rows:
             continue
@@ -111,23 +169,145 @@ def extract_timetable(document: ParsedDocument) -> tuple[list[SessionDraft], lis
             time_ranges = parse_time_ranges(content)
             chunks = _split_classes(content)
             for chunk_index, chunk in enumerate(chunks):
-                start, end = time_ranges[min(chunk_index, len(time_ranges) - 1)] if time_ranges else (None, None)
+                start, end = (
+                    time_ranges[min(chunk_index, len(time_ranges) - 1)] if time_ranges else (None, None)
+                )
                 draft, draft_warnings = _build_draft(
-                    chunk, weekday, None, start, end, _source(row, chunk),
+                    chunk, weekday, None, start, end, _source(row, chunk)
                 )
                 sessions.append(draft)
                 warnings.extend(draft_warnings)
                 handled_rows.add(index)
 
-    if not sessions:
-        warnings.append(ExtractionWarning(
-            code="layout_unrecognized",
-            message="No timetable rows were recognized. Add entries manually or check that the document has selectable text.",
-        ))
-    _mark_duplicates(sessions, warnings)
-    sessions = [session.model_copy(update={"id": f"session-{index:04d}"})
-                for index, session in enumerate(sessions, start=1)]
     return sessions, warnings
+
+
+def _extract_pass_2_independent(document: ParsedDocument) -> list[SessionDraft]:
+    """Pass 2: Independent verification pass.
+    Re-examines document rows line by line to detect courses, weekdays, times, and subgroups
+    independently from coordinate mapping.
+    """
+    candidates: list[SessionDraft] = []
+    for row in document.rows:
+        row_text = " ".join(c.strip() for c in row.cells if c.strip())
+        if not row_text:
+            continue
+
+        # Check for course code or subject patterns
+        code_match = CODE_RE.search(row_text)
+        time_ranges = parse_time_ranges(row_text)
+
+        # Detect any weekday mentioned in row
+        weekday = None
+        for word in row.cells + row_text.split():
+            parsed_day = parse_weekday(word)
+            if parsed_day:
+                weekday = parsed_day
+                break
+
+        if code_match and time_ranges and weekday:
+            start, end = time_ranges[0]
+            section, subgroup = _extract_section_and_subgroup(row_text)
+            type_match = TYPE_TAG_RE.search(row_text) or LETTER_TYPE_TAG_RE.search(row_text)
+            session_type = classify_session_type(type_match.group(0) if type_match else "")
+            subject = _subject_without_metadata(row_text)
+
+            candidates.append(
+                SessionDraft(
+                    id=f"pass2-{len(candidates) + 1}",
+                    subject=subject or code_match.group(0),
+                    subject_code=code_match.group(0),
+                    session_type=session_type or SessionType.LECTURE,
+                    day=weekday,
+                    start_time=start.isoformat(),
+                    end_time=end.isoformat(),
+                    parent_section=section,
+                    subgroup=subgroup,
+                    source=_source(row, row_text),
+                )
+            )
+    return candidates
+
+
+def _reconcile_and_verify(
+    pass1_sessions: list[SessionDraft],
+    pass2_sessions: list[SessionDraft],
+    document: ParsedDocument,
+) -> tuple[list[SessionDraft], list[ExtractionWarning]]:
+    """Pass 3: Reconcile passes, detect discrepancies, validate times, overlaps, and assign confidence."""
+    reconciled: list[SessionDraft] = []
+    warnings: list[ExtractionWarning] = []
+
+    # Map Pass 2 by (day, normalized_subject or code)
+    pass2_map: dict[tuple[object, str], SessionDraft] = {}
+    for p2 in pass2_sessions:
+        key = (p2.day, (p2.subject_code or p2.subject or "").casefold())
+        pass2_map[key] = p2
+
+    for s in pass1_sessions:
+        session_warnings: list[str] = list(s.warnings)
+        confidence = "high"
+
+        # 1. Validate time bounds
+        if s.start_time and s.end_time:
+            if s.start_time >= s.end_time:
+                msg = f"Invalid time range: start time ({s.start_time}) is not earlier than end time ({s.end_time})."
+                session_warnings.append(msg)
+                warnings.append(ExtractionWarning(code="invalid_time_range", message=msg, source=s.source))
+                confidence = "low"
+        else:
+            confidence = "medium"
+
+        # 2. Check for possible day-shift
+        if s.day and s.source and s.source.raw_text:
+            text_lower = s.source.raw_text.lower()
+            for other_day in Weekday:
+                if other_day != s.day and other_day.value in text_lower:
+                    # Check if another day is mentioned in the immediate cell text
+                    msg = f"Cell text mentions {other_day.value.capitalize()}, but session was assigned to {s.day.value.capitalize()}. Verify day assignment."
+                    session_warnings.append(msg)
+                    warnings.append(ExtractionWarning(code="possible_day_shift", message=msg, source=s.source))
+                    confidence = "low"
+                    break
+
+        # 3. Check for practical subgroup ambiguity
+        if s.session_type == SessionType.PRACTICAL and not s.subgroup and not s.batch:
+            msg = "Practical session does not specify an H1 or H2 subgroup. Confirm if this applies to your group."
+            session_warnings.append(msg)
+            warnings.append(ExtractionWarning(code="ambiguous_subgroup", message=msg, source=s.source))
+            if confidence == "high":
+                confidence = "medium"
+
+        # 4. Independent cross-verification with Pass 2
+        p2_key = (s.day, (s.subject_code or s.subject or "").casefold())
+        matching_p2 = pass2_map.get(p2_key)
+        if matching_p2:
+            # Check for timing discrepancy
+            if matching_p2.start_time and s.start_time and matching_p2.start_time != s.start_time:
+                msg = f"Timing discrepancy between extraction passes ({s.start_time} vs {matching_p2.start_time}). Confirm exact time."
+                session_warnings.append(msg)
+                warnings.append(ExtractionWarning(code="discrepancy_flagged", message=msg, source=s.source))
+                confidence = "low"
+            elif matching_p2.subgroup and not s.subgroup:
+                # Recover subgroup from Pass 2 if found with high certainty
+                s = s.model_copy(update={"subgroup": matching_p2.subgroup})
+
+        # Final session draft with reconciled attributes
+        updated_session = s.model_copy(
+            update={
+                "warnings": session_warnings,
+                "confidence": confidence,
+            }
+        )
+        reconciled.append(updated_session)
+
+    # Check for duplicate sessions
+    _mark_duplicates(reconciled, warnings)
+
+    # Check for overlapping sessions
+    _mark_overlaps(reconciled, warnings)
+
+    return reconciled, warnings
 
 
 def _header_map(cells: list[str]) -> dict[str, int]:
@@ -148,27 +328,27 @@ def _is_long_format(header: dict[str, int]) -> bool:
     return has_subject and has_day_or_date and has_time
 
 
-def _long_row_to_drafts(row: SourceRow, header: dict[str, int]) -> tuple[list[SessionDraft], list[ExtractionWarning]]:
+def _long_row_to_drafts(
+    row: SourceRow, header: dict[str, int]
+) -> tuple[list[SessionDraft], list[ExtractionWarning]]:
     value = lambda key: row.cells[header[key]].strip() if key in header and header[key] < len(row.cells) else ""
     subject_text = value("subject")
     code = value("code") or _first_match(CODE_RE, subject_text)
-    # Long-format documents have a dedicated Subject column. Its contents are
-    # user data, so words such as "lecture" must not be stripped as session
-    # type metadata (the Type column is parsed independently below).
     subject = re.sub(r"\s+", " ", subject_text).strip()
     day = parse_weekday(value("day")) if value("day") else None
     date_value = value("date")
-    if date_value:
-        parsed_date = _parse_iso_date(date_value)
-    else:
-        parsed_date = None
+    parsed_date = _parse_iso_date(date_value) if date_value else None
     start = parse_time(value("start")) if value("start") else None
     end = parse_time(value("end")) if value("end") else None
     if "time" in header and (start is None or end is None):
         start, end = parse_time_range(value("time"))
     type_value = value("type")
     session_type = classify_session_type(type_value or subject_text)
-    notes = []
+
+    batch_text = value("batch")
+    parent_section, subgroup = _extract_section_and_subgroup(subject_text, batch_text)
+
+    notes: list[str] = []
     if not subject:
         notes.append("Subject could not be identified.")
     if day is None and parsed_date is None:
@@ -179,6 +359,7 @@ def _long_row_to_drafts(row: SourceRow, header: dict[str, int]) -> tuple[list[Se
         notes.append("End time is missing or could not be parsed.")
     if session_type is None:
         notes.append("Session type is unclear; choose a type during review.")
+
     draft = SessionDraft(
         id=f"session-{row.row or 1}",
         subject=subject or None,
@@ -190,12 +371,16 @@ def _long_row_to_drafts(row: SourceRow, header: dict[str, int]) -> tuple[list[Se
         end_time=end.isoformat() if end else None,
         room=value("room") or None,
         faculty=value("faculty") or None,
-        batch=value("batch") or None,
+        batch=batch_text or None,
+        parent_section=parent_section,
+        subgroup=subgroup,
+        confidence="medium" if notes else "high",
         source=_source(row, " | ".join(row.cells)),
         warnings=notes,
     )
-    return [draft], [ExtractionWarning(code="incomplete_session", message=note, source=draft.source)
-                     for note in notes]
+    return [draft], [
+        ExtractionWarning(code="incomplete_session", message=note, source=draft.source) for note in notes
+    ]
 
 
 def _grid_cell_to_drafts(
@@ -206,17 +391,21 @@ def _grid_cell_to_drafts(
     times = cell_times or row_times
     warnings: list[ExtractionWarning] = []
     if len(times) > 1 and len(chunks) not in (1, len(times)):
-        warnings.append(ExtractionWarning(
-            code="ambiguous_cell_times",
-            message="This cell contains multiple time ranges and class descriptions that could not be paired reliably.",
-            source=_source(row, text),
-        ))
+        warnings.append(
+            ExtractionWarning(
+                code="ambiguous_cell_times",
+                message="This cell contains multiple time ranges and class descriptions that could not be paired reliably.",
+                source=_source(row, text),
+            )
+        )
     if len(chunks) > 1 and len(times) == 1:
-        warnings.append(ExtractionWarning(
-            code="shared_cell_time",
-            message="Multiple classes were listed in one cell; the row time was applied to each. Confirm each timing.",
-            source=_source(row, text),
-        ))
+        warnings.append(
+            ExtractionWarning(
+                code="shared_cell_time",
+                message="Multiple classes were listed in one cell; the row time was applied to each. Confirm each timing.",
+                source=_source(row, text),
+            )
+        )
     drafts = []
     for chunk_index, chunk in enumerate(chunks):
         start, end = times[min(chunk_index, len(times) - 1)] if times else (None, None)
@@ -244,6 +433,8 @@ def _build_draft(
     room = _first_group(ROOM_RE, raw)
     faculty = _first_group(FACULTY_RE, raw)
     batch = _first_group(BATCH_RE, raw)
+    parent_section, subgroup = _extract_section_and_subgroup(raw, batch or "")
+
     warnings: list[str] = []
     if not subject:
         warnings.append("Subject could not be identified.")
@@ -251,6 +442,7 @@ def _build_draft(
         warnings.append("Start or end time is missing; enter both times during review.")
     if session_type is None:
         warnings.append("Session type is unclear; choose a type during review.")
+
     draft = SessionDraft(
         subject=subject or None,
         subject_code=code,
@@ -262,11 +454,48 @@ def _build_draft(
         room=room,
         faculty=faculty,
         batch=batch,
+        parent_section=parent_section,
+        subgroup=subgroup,
+        confidence="medium" if warnings else "high",
         source=source,
         warnings=warnings,
     )
-    return draft, [ExtractionWarning(code="incomplete_session", message=warning, source=source)
-                   for warning in warnings]
+    return draft, [
+        ExtractionWarning(code="incomplete_session", message=warning, source=source) for warning in warnings
+    ]
+
+
+def _extract_section_and_subgroup(raw_text: str, batch_val: str = "") -> tuple[Optional[str], Optional[str]]:
+    combined = f"{batch_val} {raw_text}".strip()
+    subgroup = None
+
+    # Check for subgroup patterns like H1, H2, A1, B2, Batch H1, Batch B1, Group A, Group 1
+    sg_named = re.search(
+        r"\b(?:batch|subgroup|sub-group)\s*[:#-]?\s*([A-Z0-9-]+)\b|\bgroup\s*[:#-]?\s*([A-Z0-9-]+)\b",
+        combined,
+        re.IGNORECASE,
+    )
+    if sg_named:
+        subgroup = (sg_named.group(1) or sg_named.group(2)).upper()
+    else:
+        sg_std = SUBGROUP_EXPLICIT_RE.search(combined)
+        if sg_std:
+            subgroup = sg_std.group(0).upper()
+
+    parent_section = None
+    sec_match = SECTION_EXPLICIT_RE.search(combined)
+    if sec_match:
+        for g in sec_match.groups():
+            if g:
+                parent_section = g.upper()
+                if len(parent_section) == 1:
+                    parent_section = f"Section {parent_section}"
+                break
+    elif subgroup and len(subgroup) >= 2 and subgroup[0].isalpha():
+        # E.g. subgroup 'H1' implies parent section 'Section H'
+        parent_section = f"Section {subgroup[0]}"
+
+    return parent_section, subgroup
 
 
 def _split_classes(text: str) -> list[str]:
@@ -278,16 +507,22 @@ def _subject_without_metadata(value: str) -> str:
     result = value
     result = re.sub(r"\b(?:room|rm|venue)\s*[:#-]?\s*[A-Z0-9-]+\b", "", result, flags=re.IGNORECASE)
     result = re.sub(r"\b(?:faculty|teacher|instructor)\s*[:#-]?\s*[A-Z .'-]+", "", result, flags=re.IGNORECASE)
-    result = re.sub(r"\b(?:batch|section|group)\s*[:#-]?\s*[A-Z0-9-]+\b", "", result, flags=re.IGNORECASE)
+    result = re.sub(r"\b(?:batch|section|group|subgroup)\s*[:#-]?\s*[A-Z0-9-]+\b", "", result, flags=re.IGNORECASE)
     result = TYPE_TAG_RE.sub("", result)
     result = CODE_RE.sub("", result)
-    result = re.sub(r"\b\d{1,2}(?::|\.\d{2})\d{2}\s*(?:-|–|—|to)\s*\d{1,2}(?::|\.\d{2})\d{2}\b", "", result, flags=re.IGNORECASE)
+    result = re.sub(
+        r"\b\d{1,2}(?::|\.\d{2})\d{2}\s*(?:-|–|—|to)\s*\d{1,2}(?::|\.\d{2})\d{2}\b",
+        "",
+        result,
+        flags=re.IGNORECASE,
+    )
     result = re.sub(r"[()\[\]{}:,|]+", " ", result)
     return re.sub(r"\s+", " ", result).strip(" -")
 
 
 def _parse_iso_date(value: str) -> Optional[str]:
     from datetime import date
+
     try:
         return date.fromisoformat(value.strip()).isoformat()
     except ValueError:
@@ -314,13 +549,60 @@ def _mark_duplicates(sessions: list[SessionDraft], warnings: list[ExtractionWarn
     for session in sessions:
         if not session.subject or not session.start_time or not session.end_time:
             continue
-        key = (session.subject.casefold(), session.day, session.date, session.start_time, session.end_time)
+        key = (
+            session.subject.casefold(),
+            session.day,
+            session.date,
+            session.start_time,
+            session.end_time,
+            session.subgroup,
+        )
         if key in seen:
-            message = "This entry may duplicate another session with the same subject, day and time."
+            message = "This entry may duplicate another session with the same subject, day, time, and subgroup."
             session.warnings.append(message)
+            session.confidence = "low"
             previous = seen[key]
             if message not in previous.warnings:
                 previous.warnings.append(message)
+                previous.confidence = "low"
             warnings.append(ExtractionWarning(code="possible_duplicate", message=message, source=session.source))
         else:
             seen[key] = session
+
+
+def _mark_overlaps(sessions: list[SessionDraft], warnings: list[ExtractionWarning]) -> None:
+    """Detect overlapping sessions on the same day for students in the same subgroup."""
+    for i in range(len(sessions)):
+        s1 = sessions[i]
+        if not s1.day or not s1.start_time or not s1.end_time or s1.start_time >= s1.end_time:
+            continue
+        for j in range(i + 1, len(sessions)):
+            s2 = sessions[j]
+            if not s2.day or not s2.start_time or not s2.end_time or s2.start_time >= s2.end_time:
+                continue
+            if s1.day != s2.day:
+                continue
+
+            # Time overlap check: start1 < end2 and end1 > start2
+            if s1.start_time < s2.end_time and s1.end_time > s2.start_time:
+                # If they have distinct subgroups (e.g. H1 vs H2), they do NOT conflict for an individual student!
+                if s1.subgroup and s2.subgroup and s1.subgroup != s2.subgroup:
+                    # Parallel lab/subgroup sessions - valid timetable pattern
+                    continue
+
+                # Conflicting overlap
+                msg1 = f"Overlaps with '{s2.subject or 'Class'}' ({s2.start_time[:5]}-{s2.end_time[:5]})."
+                msg2 = f"Overlaps with '{s1.subject or 'Class'}' ({s1.start_time[:5]}-{s1.end_time[:5]})."
+                if msg1 not in s1.warnings:
+                    s1.warnings.append(msg1)
+                    s1.confidence = "low"
+                if msg2 not in s2.warnings:
+                    s2.warnings.append(msg2)
+                    s2.confidence = "low"
+                warnings.append(
+                    ExtractionWarning(
+                        code="overlapping_sessions",
+                        message=f"Sessions '{s1.subject}' and '{s2.subject}' overlap on {s1.day.value.capitalize()} ({s1.start_time[:5]}-{s1.end_time[:5]} vs {s2.start_time[:5]}-{s2.end_time[:5]}).",
+                        source=s1.source,
+                    )
+                )

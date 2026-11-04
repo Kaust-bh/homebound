@@ -48,6 +48,10 @@ class SessionDraft(BaseModel):
     room: Optional[str] = None
     faculty: Optional[str] = None
     batch: Optional[str] = None
+    parent_section: Optional[str] = None
+    subgroup: Optional[str] = None
+    confidence: Optional[str] = "high"
+    notes: Optional[str] = None
     source: Optional[SourceReference] = None
     warnings: list[str] = Field(default_factory=list)
 

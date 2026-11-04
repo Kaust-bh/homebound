@@ -70,6 +70,8 @@ class AcademicSession(BaseModel):
     room: Optional[str] = None
     faculty: Optional[str] = None
     batch: Optional[str] = None
+    parent_section: Optional[str] = None
+    subgroup: Optional[str] = None
     weeks: Optional[list[int]] = None
     week_offset: Optional[Literal[0, 1]] = None
 
@@ -182,12 +184,24 @@ class TripPreferences(BaseModel):
     excluded_dates: list[Date] = Field(default_factory=list)
     block_on_exams: bool = True
     max_results: int = Field(default=5, ge=1, le=5)
+    student_subgroup: Optional[str] = None
+    student_section: Optional[str] = None
 
     @model_validator(mode="after")
     def validate_window(self) -> TripPreferences:
         if self.latest_return < self.earliest_departure:
             raise ValueError("latest_return must be on or after earliest_departure")
         return self
+
+
+DEFAULT_SESSION_WEIGHTS: dict[SessionType, float] = {
+    SessionType.LECTURE: 1.0,
+    SessionType.TUTORIAL: 1.0,
+    SessionType.PRACTICAL: 4.0,
+    SessionType.QUIZ: 15.0,
+    SessionType.ASSIGNMENT: 15.0,
+    SessionType.EXAMINATION: 15.0,
+}
 
 
 class MissedSession(BaseModel):
@@ -222,26 +236,12 @@ class OptimizationRequest(BaseModel):
     semester: Semester
     preferences: TripPreferences
     overrides: list[ScheduleOverride] = Field(default_factory=list)
-    weights: dict[SessionType, float] = Field(default_factory=lambda: {
-        SessionType.LECTURE: 1.0,
-        SessionType.TUTORIAL: 1.0,
-        SessionType.PRACTICAL: 3.0,
-        SessionType.QUIZ: 5.0,
-        SessionType.ASSIGNMENT: 5.0,
-        SessionType.EXAMINATION: 10.0,
-    })
+    weights: dict[SessionType, float] = Field(default_factory=lambda: dict(DEFAULT_SESSION_WEIGHTS))
 
     @field_validator("weights", mode="before")
     @classmethod
     def merge_default_weights(cls, value: object) -> object:
-        defaults: dict[SessionType, float] = {
-            SessionType.LECTURE: 1.0,
-            SessionType.TUTORIAL: 1.0,
-            SessionType.PRACTICAL: 3.0,
-            SessionType.QUIZ: 5.0,
-            SessionType.ASSIGNMENT: 5.0,
-            SessionType.EXAMINATION: 10.0,
-        }
+        defaults: dict[SessionType, float] = dict(DEFAULT_SESSION_WEIGHTS)
         if value is None:
             return defaults
         if not isinstance(value, dict):

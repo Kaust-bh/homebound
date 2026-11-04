@@ -12,35 +12,44 @@ import {
   ChevronUp,
   FileSpreadsheet,
   GraduationCap,
+  Info,
   LoaderCircle,
   Plus,
   RefreshCw,
   Sparkles,
-  Trash2,
   UploadCloud,
+  Users,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
+import { TimetablePreview } from "@/components/TimetablePreview";
 import {
   AnonymousOptimizationResult,
-  AnonymousRecommendation,
   CentralCalendar,
   extractTimetableStateless,
   fetchCurrentCalendar,
   optimizeAnonymous,
 } from "@/lib/anonymous";
-import { canVerifyTimetable, SessionDraft, SessionType, Weekday } from "@/lib/extraction";
-import { enumerateDates, TripPreferencesInput, validateTripPreferences } from "@/lib/planning";
-
-const weekdays: Weekday[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const sessionTypes: SessionType[] = ["lecture", "tutorial", "practical", "quiz", "assignment", "examination"];
+import { SessionDraft } from "@/lib/extraction";
+import {
+  detectSemester,
+  formatIndianDate,
+  formatIndianDateRange,
+  formatIndianDateWithWeekday,
+  SemesterType,
+  TripPreferencesInput,
+  validateTripPreferences,
+} from "@/lib/planning";
 
 export function AnonymousPlanner() {
   // Calendar state
   const [calendar, setCalendar] = useState<CentralCalendar | null>(null);
   const [calendarLoading, setCalendarLoading] = useState(true);
   const [calendarError, setCalendarError] = useState("");
+
+  // Semester detection & selection (Phase 5)
+  const [selectedSemester, setSelectedSemester] = useState<SemesterType>("odd");
 
   // Workflow steps: 1 = upload, 2 = review, 3 = preferences, 4 = results
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -51,6 +60,10 @@ export function AnonymousPlanner() {
   const [uploadError, setUploadError] = useState("");
   const [sessions, setSessions] = useState<SessionDraft[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Student Section & Subgroup state (Phase 3)
+  const [studentSubgroup, setStudentSubgroup] = useState<string>("all");
+  const [studentSection, setStudentSection] = useState<string>("");
 
   // Preferences state
   const [duration, setDuration] = useState(4);
@@ -68,17 +81,26 @@ export function AnonymousPlanner() {
   const [selectedRank, setSelectedRank] = useState<number | null>(1);
   const [compareRanks, setCompareRanks] = useState<number[]>([]);
 
+  // Compute semester detection info based on calendar and timetable sessions
+  const semesterInfo = useMemo(() => {
+    return detectSemester(calendar, sessions);
+  }, [calendar, sessions]);
+
   function loadCalendar() {
     setCalendarLoading(true);
     setCalendarError("");
     fetchCurrentCalendar()
       .then((data) => {
         setCalendar(data);
-        setEarliest(data.start_date);
-        setLatest(data.end_date);
+        const info = detectSemester(data);
+        setSelectedSemester(info.current.semester);
+        setEarliest(info.current.startDate);
+        setLatest(info.current.endDate);
       })
       .catch((err) => {
-        setCalendarError(err instanceof Error ? err.message : "Academic calendar is currently unavailable.");
+        setCalendarError(
+          err instanceof Error ? err.message : "Academic calendar is currently unavailable.",
+        );
       })
       .finally(() => setCalendarLoading(false));
   }
@@ -87,6 +109,14 @@ export function AnonymousPlanner() {
   useEffect(() => {
     loadCalendar();
   }, []);
+
+  // When user switches semester toggle, update dates to match that semester's boundaries
+  function handleSemesterToggle(sem: SemesterType) {
+    setSelectedSemester(sem);
+    const target = semesterInfo.available[sem];
+    setEarliest(target.startDate);
+    setLatest(target.endDate);
+  }
 
   // Handle CSV file selection and immediate in-memory parsing
   async function handleFile(selectedFile?: File) {
@@ -107,9 +137,36 @@ export function AnonymousPlanner() {
     try {
       const data = await extractTimetableStateless(selectedFile);
       if (data.sessions.length === 0) {
-        setUploadError("No class sessions could be found in this timetable. Check the file format or try our AI prompt.");
+        setUploadError(
+          "No class sessions could be found in this timetable. Check the file format or try our AI prompt.",
+        );
       } else {
         setSessions(data.sessions);
+
+        // Detect semester based on timetable session dates if available
+        const detectedSem = detectSemester(calendar, data.sessions);
+        setSelectedSemester(detectedSem.current.semester);
+        setEarliest(detectedSem.current.startDate);
+        setLatest(detectedSem.current.endDate);
+
+        // Auto-detect section and subgroup if available
+        const detectedSubgroups = Array.from(
+          new Set(data.sessions.map((s) => s.subgroup).filter(Boolean)),
+        );
+        if (detectedSubgroups.length > 0 && studentSubgroup === "all") {
+          // If all sessions have the same subgroup, select it by default
+          if (detectedSubgroups.length === 1) {
+            setStudentSubgroup(detectedSubgroups[0]!);
+          }
+        }
+
+        const detectedSections = Array.from(
+          new Set(data.sessions.map((s) => s.parent_section).filter(Boolean)),
+        );
+        if (detectedSections.length > 0 && !studentSection) {
+          setStudentSection(detectedSections[0]!);
+        }
+
         setStep(2); // Move to review step
       }
     } catch (err) {
@@ -128,43 +185,13 @@ export function AnonymousPlanner() {
     handleFile(event.dataTransfer.files?.[0]);
   }
 
-  // Session draft editing
-  function updateSession(index: number, field: keyof SessionDraft, value: string) {
-    setSessions((curr) =>
-      curr.map((item, idx) =>
-        idx === index
-          ? { ...item, [field]: value || null, warnings: [] }
-          : item,
-      ),
-    );
-  }
-
-  function removeSession(index: number) {
-    setSessions((curr) => curr.filter((_, idx) => idx !== index));
-  }
-
-  function addSession() {
-    setSessions((curr) => [
-      ...curr,
-      {
-        id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        subject: "",
-        session_type: "lecture",
-        day: "monday",
-        start_time: "09:00",
-        end_time: "10:00",
-        warnings: [],
-      },
-    ]);
-  }
-
-  const isTimetableValid = useMemo(() => canVerifyTimetable(sessions), [sessions]);
-
   // Trip preferences submission & optimization
   async function handleFindDates() {
     if (!calendar) return;
     setPreferenceErrors([]);
     setOptimizeError("");
+
+    const activeSemBounds = semesterInfo.available[selectedSemester];
 
     const prefs: TripPreferencesInput = {
       duration_days: duration,
@@ -172,11 +199,17 @@ export function AnonymousPlanner() {
       latest_return: latest,
       excluded_dates: excluded,
       block_on_exams: blockOnExams,
+      student_subgroup: studentSubgroup !== "all" ? studentSubgroup : null,
+      student_section: studentSection || null,
     };
 
     const errors = validateTripPreferences(prefs);
-    if (earliest < calendar.start_date || latest > calendar.end_date) {
-      errors.push(`Travel dates must fall within semester dates (${calendar.start_date} to ${calendar.end_date}).`);
+    if (earliest < activeSemBounds.startDate || latest > activeSemBounds.endDate) {
+      errors.push(
+        `Travel dates must fall within ${activeSemBounds.shortLabel} dates (${formatIndianDate(
+          activeSemBounds.startDate,
+        )} to ${formatIndianDate(activeSemBounds.endDate)}).`,
+      );
     }
 
     if (errors.length > 0) {
@@ -204,78 +237,143 @@ export function AnonymousPlanner() {
   }
 
   function toggleCompare(rank: number) {
-    setCompareRanks((curr) => (curr.includes(rank) ? curr.filter((r) => r !== rank) : [...curr, rank]));
+    setCompareRanks((curr) =>
+      curr.includes(rank) ? curr.filter((r) => r !== rank) : [...curr, rank],
+    );
   }
 
   return (
     <div id="planner" className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* MIT Manipal Central Academic Calendar Card */}
+      {/* MIT Manipal Central Academic Calendar Card with Semester Toggle */}
       <section
         aria-labelledby="calendar-heading"
-        className="rounded-3xl border border-forest/15 bg-white p-5 sm:p-7 shadow-sm"
+        className="rounded-3xl border border-forest/15 bg-white p-5 sm:p-7 shadow-xs dark:border-white/10 dark:bg-dark-surface"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
           <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest text-lime">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest text-lime shadow-xs">
               <GraduationCap size={18} />
             </span>
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-forest">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-forest dark:text-lime">
                 Official Institution Calendar
               </span>
-              <h2 id="calendar-heading" className="text-lg font-semibold text-ink">
+              <h2 id="calendar-heading" className="text-lg font-semibold text-ink dark:text-dark-ink">
                 MIT Manipal Academic Calendar
               </h2>
             </div>
           </div>
 
-          {calendar && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef5de] px-3 py-1 text-xs font-semibold text-forest">
-              <CheckCircle2 size={13} />
-              Active &amp; Verified (v{calendar.version_number})
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {calendar && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef5de] px-3 py-1 text-xs font-semibold text-forest dark:bg-forest/50 dark:text-lime">
+                <CheckCircle2 size={13} /> Active &amp; Verified (v{calendar.version_number})
+              </span>
+            )}
+          </div>
         </div>
 
         {calendarLoading && (
-          <div className="py-6 text-center text-sm text-ink/70">
-            <LoaderCircle size={18} className="mx-auto animate-spin text-forest" />
+          <div className="py-6 text-center text-sm text-ink/70 dark:text-dark-muted">
+            <LoaderCircle size={18} className="mx-auto animate-spin text-forest dark:text-lime" />
             <p className="mt-2">Loading official MIT Manipal academic calendar…</p>
           </div>
         )}
 
         {calendarError && (
-          <div role="alert" className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <div
+            role="alert"
+            className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold">
-                <AlertCircle size={17} />
-                Planning is currently unavailable
+                <AlertCircle size={17} /> Planning is currently unavailable
               </div>
               <button
                 type="button"
                 onClick={loadCalendar}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/50 dark:bg-dark-surface dark:text-amber-200"
               >
                 <RefreshCw size={13} /> Retry
               </button>
             </div>
-            <p className="mt-1 leading-6">
-              {calendarError}
-            </p>
+            <p className="mt-1 leading-6">{calendarError}</p>
           </div>
         )}
 
         {calendar && (
           <div className="mt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <p className="font-medium text-ink">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm mb-3">
+              <p className="font-semibold text-ink dark:text-dark-ink">
                 {calendar.name}
               </p>
-              <p className="text-xs font-medium text-ink/70">
-                Term dates: <strong className="text-ink">{calendar.start_date}</strong> to <strong className="text-ink">{calendar.end_date}</strong>
+              <p className="text-xs font-medium text-ink/70 dark:text-dark-muted">
+                Term dates: <strong className="text-forest dark:text-lime">{formatIndianDate(calendar.start_date)}</strong> to <strong className="text-forest dark:text-lime">{formatIndianDate(calendar.end_date)}</strong>
               </p>
             </div>
 
+            {/* Semester Switcher (Phase 5) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink/8 bg-paper p-3.5 dark:border-white/10 dark:bg-dark-subtle">
+              <div>
+                <span className="text-xs font-bold text-ink dark:text-dark-ink">
+                  Select Semester Period:
+                </span>
+                <p className="text-[11px] text-ink/70 dark:text-dark-muted">
+                  Full Year: {formatIndianDate(calendar.start_date)} to {formatIndianDate(calendar.end_date)}
+                </p>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Semester Selection"
+                className="inline-flex rounded-xl border border-ink/10 bg-white p-1 shadow-2xs dark:border-white/10 dark:bg-dark-surface"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedSemester === "odd"}
+                  onClick={() => handleSemesterToggle("odd")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    selectedSemester === "odd"
+                      ? "bg-forest text-lime shadow-2xs"
+                      : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                  }`}
+                >
+                  {semesterInfo.available.odd.shortLabel}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedSemester === "even"}
+                  onClick={() => handleSemesterToggle("even")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    selectedSemester === "even"
+                      ? "bg-forest text-lime shadow-2xs"
+                      : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                  }`}
+                >
+                  {semesterInfo.available.even.shortLabel}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <p className="font-semibold text-ink dark:text-dark-ink">
+                Active: {semesterInfo.available[selectedSemester].label}
+              </p>
+              <p className="font-medium text-ink/70 dark:text-dark-muted">
+                Semester dates:{" "}
+                <strong className="text-forest dark:text-lime">
+                  {formatIndianDate(semesterInfo.available[selectedSemester].startDate)}
+                </strong>{" "}
+                to{" "}
+                <strong className="text-forest dark:text-lime">
+                  {formatIndianDate(semesterInfo.available[selectedSemester].endDate)}
+                </strong>
+              </p>
+            </div>
+
+            {/* Notable Events */}
             {calendar.events.length > 0 && (
               <div className="mt-3.5 flex flex-wrap gap-2">
                 {calendar.events.slice(0, 5).map((ev) => (
@@ -283,16 +381,16 @@ export function AnonymousPlanner() {
                     key={ev.id}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs ${
                       ev.event_type === "examination"
-                        ? "bg-[#fff0ed] text-[#9b2c2c] font-medium"
-                        : "bg-paper text-ink/80"
+                        ? "bg-[#fff0ed] text-[#9b2c2c] font-medium dark:bg-rose-500/20 dark:text-rose-200"
+                        : "bg-paper text-ink/80 dark:bg-dark-subtle dark:text-dark-muted"
                     }`}
                   >
                     <span>{ev.title}:</span>
-                    <span className="opacity-80">{ev.start_date}</span>
+                    <span className="font-semibold">{formatIndianDate(ev.start_date)}</span>
                   </span>
                 ))}
                 {calendar.events.length > 5 && (
-                  <span className="inline-flex items-center rounded-lg bg-paper px-2 py-1 text-xs text-ink/80">
+                  <span className="inline-flex items-center rounded-lg bg-paper px-2 py-1 text-xs text-ink/70 dark:bg-dark-subtle dark:text-dark-muted">
                     +{calendar.events.length - 5} more dates
                   </span>
                 )}
@@ -302,26 +400,26 @@ export function AnonymousPlanner() {
         )}
       </section>
 
-      {/* Main Interactive Flow (Enabled when verified calendar is published) */}
+      {/* Main Interactive Flow */}
       {calendar && (
         <div className="mt-8 space-y-8">
           {/* STEP 1: Upload Timetable CSV */}
           <section
             aria-labelledby="step-upload-heading"
-            className={`rounded-3xl border transition bg-white p-5 sm:p-7 shadow-sm ${
-              step === 1 ? "border-forest" : "border-ink/10 opacity-95"
+            className={`rounded-3xl border transition bg-white p-5 sm:p-7 shadow-xs dark:bg-dark-surface ${
+              step === 1 ? "border-forest dark:border-forest/50" : "border-ink/10 opacity-95 dark:border-white/10"
             }`}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white">
+                <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white dark:bg-lime dark:text-forest">
                   1
                 </span>
                 <div>
-                  <h3 id="step-upload-heading" className="text-lg font-semibold text-ink">
+                  <h3 id="step-upload-heading" className="text-lg font-semibold text-ink dark:text-dark-ink">
                     Upload your timetable CSV
                   </h3>
-                  <p className="text-xs text-ink/70">
+                  <p className="text-xs text-ink/70 dark:text-dark-muted">
                     Upload your class schedule in CSV format. No signup or personal data storage is required.
                   </p>
                 </div>
@@ -330,7 +428,7 @@ export function AnonymousPlanner() {
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="text-xs font-semibold text-forest hover:underline"
+                  className="text-xs font-semibold text-forest hover:underline dark:text-lime"
                 >
                   Change timetable
                 </button>
@@ -352,15 +450,23 @@ export function AnonymousPlanner() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click();
                   }}
-                  className="flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-ink/15 bg-paper/60 px-5 text-center transition hover:border-forest/50 hover:bg-paper"
+                  className="flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-ink/15 bg-paper/60 px-5 text-center transition hover:border-forest/50 hover:bg-paper dark:border-white/15 dark:bg-dark-subtle/50 dark:hover:border-lime/50 dark:hover:bg-dark-subtle"
                 >
-                  <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-forest shadow-sm">
+                  <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
                     {parsing ? <LoaderCircle size={22} className="animate-spin" /> : <UploadCloud size={22} />}
                   </span>
-                  <p className="mt-3 font-semibold text-ink">
-                    {parsing ? "Parsing timetable sessions…" : <>Drop your timetable CSV here, or <span className="text-forest">browse</span></>}
+                  <p className="mt-3 font-semibold text-ink dark:text-dark-ink">
+                    {parsing ? (
+                      "Running multi-pass extraction…"
+                    ) : (
+                      <>
+                        Drop your timetable CSV here, or <span className="text-forest dark:text-lime">browse</span>
+                      </>
+                    )}
                   </p>
-                  <p className="mt-1 text-xs text-ink/70">CSV format · up to 10 MB · processed completely statelessly</p>
+                  <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                    CSV format · up to 10 MB · processed completely statelessly
+                  </p>
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -371,7 +477,10 @@ export function AnonymousPlanner() {
                 </div>
 
                 {uploadError && (
-                  <p role="alert" className="rounded-xl bg-[#fff1ef] px-4 py-3 text-xs font-medium text-[#9e423a]">
+                  <p
+                    role="alert"
+                    className="rounded-xl bg-[#fff1ef] px-4 py-3 text-xs font-medium text-[#9e423a] dark:bg-rose-500/20 dark:text-rose-200"
+                  >
                     {uploadError}
                   </p>
                 )}
@@ -379,33 +488,33 @@ export function AnonymousPlanner() {
             )}
 
             {step > 1 && file && (
-              <div className="mt-4 flex items-center gap-3 rounded-xl border border-ink/10 bg-paper p-3 text-xs">
-                <FileSpreadsheet size={16} className="text-forest" />
-                <span className="font-medium text-ink">{file.name}</span>
-                <span className="text-ink/80">({sessions.length} sessions parsed)</span>
+              <div className="mt-4 flex items-center gap-3 rounded-xl border border-ink/10 bg-paper p-3 text-xs dark:border-white/10 dark:bg-dark-subtle">
+                <FileSpreadsheet size={16} className="text-forest dark:text-lime" />
+                <span className="font-medium text-ink dark:text-dark-ink">{file.name}</span>
+                <span className="text-ink/80 dark:text-dark-muted">({sessions.length} sessions parsed)</span>
               </div>
             )}
           </section>
 
-          {/* STEP 2: Review and Confirm Extracted Sessions */}
+          {/* STEP 2: Interactive Timetable Preview & Verification (Phases 1, 2, 3) */}
           {step >= 2 && (
             <section
               aria-labelledby="step-review-heading"
-              className={`rounded-3xl border transition bg-white p-5 sm:p-7 shadow-sm ${
-                step === 2 ? "border-forest" : "border-ink/10 opacity-95"
+              className={`rounded-3xl border transition bg-white p-5 sm:p-7 shadow-xs dark:bg-dark-surface ${
+                step === 2 ? "border-forest dark:border-forest/50" : "border-ink/10 opacity-95 dark:border-white/10"
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start justify-between gap-3 mb-6">
                 <div className="flex items-center gap-3">
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white">
+                  <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white dark:bg-lime dark:text-forest">
                     2
                   </span>
                   <div>
-                    <h3 id="step-review-heading" className="text-lg font-semibold text-ink">
+                    <h3 id="step-review-heading" className="text-lg font-semibold text-ink dark:text-dark-ink">
                       Review &amp; confirm your classes
                     </h3>
-                    <p className="text-xs text-ink/70">
-                      Verify your extracted sessions before optimization. You can add, edit, or remove any row.
+                    <p className="text-xs text-ink/70 dark:text-dark-muted">
+                      Verify your extracted sessions before optimization. Interactive weekly grid, daily tabs, and subgroup selection.
                     </p>
                   </div>
                 </div>
@@ -414,7 +523,7 @@ export function AnonymousPlanner() {
                   <button
                     type="button"
                     onClick={() => setStep(2)}
-                    className="text-xs font-semibold text-forest hover:underline"
+                    className="text-xs font-semibold text-forest hover:underline dark:text-lime"
                   >
                     Edit sessions
                   </button>
@@ -422,124 +531,15 @@ export function AnonymousPlanner() {
               </div>
 
               {step === 2 && (
-                <div className="mt-6 space-y-4">
-                  <div className="max-h-96 overflow-y-auto rounded-2xl border border-ink/10">
-                    <table className="w-full text-left text-xs">
-                      <thead className="sticky top-0 bg-paper text-ink/70">
-                        <tr>
-                          <th className="p-3 font-semibold">Subject</th>
-                          <th className="p-3 font-semibold">Type</th>
-                          <th className="p-3 font-semibold">Day</th>
-                          <th className="p-3 font-semibold">Start</th>
-                          <th className="p-3 font-semibold">End</th>
-                          <th className="p-3 font-semibold">Room / Lab</th>
-                          <th className="p-3 font-semibold text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-ink/8">
-                        {sessions.map((session, index) => (
-                          <tr key={session.id} className="hover:bg-paper/50">
-                            <td className="p-2.5">
-                              <input
-                                type="text"
-                                value={session.subject ?? ""}
-                                onChange={(e) => updateSession(index, "subject", e.target.value)}
-                                placeholder="Course name"
-                                className="w-full rounded-lg border border-ink/15 px-2 py-1 text-xs"
-                                aria-label={`Subject for row ${index + 1}`}
-                              />
-                            </td>
-                            <td className="p-2.5">
-                              <select
-                                value={session.session_type ?? "lecture"}
-                                onChange={(e) => updateSession(index, "session_type", e.target.value)}
-                                className="rounded-lg border border-ink/15 px-2 py-1 text-xs capitalize"
-                                aria-label={`Type for row ${index + 1}`}
-                              >
-                                {sessionTypes.map((t) => (
-                                  <option key={t} value={t}>
-                                    {t}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="p-2.5">
-                              <select
-                                value={session.day ?? "monday"}
-                                onChange={(e) => updateSession(index, "day", e.target.value)}
-                                className="rounded-lg border border-ink/15 px-2 py-1 text-xs capitalize"
-                                aria-label={`Day for row ${index + 1}`}
-                              >
-                                {weekdays.map((w) => (
-                                  <option key={w} value={w}>
-                                    {w}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="p-2.5">
-                              <input
-                                type="time"
-                                value={session.start_time?.slice(0, 5) ?? "09:00"}
-                                onChange={(e) => updateSession(index, "start_time", e.target.value)}
-                                className="rounded-lg border border-ink/15 px-1.5 py-1 text-xs"
-                                aria-label={`Start time for row ${index + 1}`}
-                              />
-                            </td>
-                            <td className="p-2.5">
-                              <input
-                                type="time"
-                                value={session.end_time?.slice(0, 5) ?? "10:00"}
-                                onChange={(e) => updateSession(index, "end_time", e.target.value)}
-                                className="rounded-lg border border-ink/15 px-1.5 py-1 text-xs"
-                                aria-label={`End time for row ${index + 1}`}
-                              />
-                            </td>
-                            <td className="p-2.5">
-                              <input
-                                type="text"
-                                value={session.room ?? ""}
-                                onChange={(e) => updateSession(index, "room", e.target.value)}
-                                placeholder="Optional"
-                                className="w-24 rounded-lg border border-ink/15 px-2 py-1 text-xs"
-                                aria-label={`Room for row ${index + 1}`}
-                              />
-                            </td>
-                            <td className="p-2.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => removeSession(index)}
-                                aria-label={`Remove row ${index + 1}`}
-                                className="rounded p-1 text-ink/80 hover:text-red-700"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={addSession}
-                      className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-white px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-forest"
-                    >
-                      <Plus size={14} /> Add another class
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!isTimetableValid}
-                      onClick={() => setStep(3)}
-                      className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1b3b2e] disabled:opacity-45"
-                    >
-                      Confirm timetable ({sessions.length} classes) <ArrowRight size={14} />
-                    </button>
-                  </div>
-                </div>
+                <TimetablePreview
+                  sessions={sessions}
+                  onSessionsChange={setSessions}
+                  onConfirm={() => setStep(3)}
+                  studentSubgroup={studentSubgroup}
+                  onSubgroupChange={setStudentSubgroup}
+                  studentSection={studentSection}
+                  onSectionChange={setStudentSection}
+                />
               )}
             </section>
           )}
@@ -548,20 +548,20 @@ export function AnonymousPlanner() {
           {step >= 3 && (
             <section
               aria-labelledby="step-pref-heading"
-              className={`rounded-3xl border transition bg-white p-5 sm:p-7 shadow-sm ${
-                step === 3 ? "border-forest" : "border-ink/10 opacity-95"
+              className={`rounded-3xl border transition bg-white p-5 sm:p-7 shadow-xs dark:bg-dark-surface ${
+                step === 3 ? "border-forest dark:border-forest/50" : "border-ink/10 opacity-95 dark:border-white/10"
               }`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white">
+                  <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white dark:bg-lime dark:text-forest">
                     3
                   </span>
                   <div>
-                    <h3 id="step-pref-heading" className="text-lg font-semibold text-ink">
+                    <h3 id="step-pref-heading" className="text-lg font-semibold text-ink dark:text-dark-ink">
                       Set your trip preferences
                     </h3>
-                    <p className="text-xs text-ink/70">
+                    <p className="text-xs text-ink/70 dark:text-dark-muted">
                       Choose how long you want to visit home and your preferred travel window.
                     </p>
                   </div>
@@ -571,7 +571,7 @@ export function AnonymousPlanner() {
                   <button
                     type="button"
                     onClick={() => setStep(3)}
-                    className="text-xs font-semibold text-forest hover:underline"
+                    className="text-xs font-semibold text-forest hover:underline dark:text-lime"
                   >
                     Adjust preferences
                   </button>
@@ -581,12 +581,12 @@ export function AnonymousPlanner() {
               {step === 3 && (
                 <div className="mt-6 space-y-5">
                   <div className="grid gap-4 sm:grid-cols-3">
-                    <label className="text-xs font-medium text-ink">
+                    <label className="text-xs font-semibold text-ink dark:text-dark-ink">
                       Trip Duration
                       <select
                         value={duration}
                         onChange={(e) => setDuration(Number(e.target.value))}
-                        className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-xs font-semibold text-ink"
+                        className="mt-1.5 w-full rounded-xl border border-ink/15 bg-white p-2.5 text-xs font-semibold text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                       >
                         {Array.from({ length: 20 }, (_, idx) => idx + 2).map((days) => (
                           <option key={days} value={days}>
@@ -596,64 +596,68 @@ export function AnonymousPlanner() {
                       </select>
                     </label>
 
-                    <label className="text-xs font-medium text-ink">
+                    <label className="text-xs font-semibold text-ink dark:text-dark-ink">
                       Earliest Departure
                       <input
                         type="date"
-                        min={calendar.start_date}
-                        max={calendar.end_date}
+                        min={semesterInfo.available[selectedSemester].startDate}
+                        max={semesterInfo.available[selectedSemester].endDate}
                         value={earliest}
                         onChange={(e) => setEarliest(e.target.value)}
-                        className="mt-1.5 w-full rounded-xl border border-ink/15 p-2 text-xs font-semibold text-ink"
+                        className="mt-1.5 w-full rounded-xl border border-ink/15 p-2 text-xs font-semibold text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                       />
                     </label>
 
-                    <label className="text-xs font-medium text-ink">
+                    <label className="text-xs font-semibold text-ink dark:text-dark-ink">
                       Latest Return
                       <input
                         type="date"
-                        min={calendar.start_date}
-                        max={calendar.end_date}
+                        min={semesterInfo.available[selectedSemester].startDate}
+                        max={semesterInfo.available[selectedSemester].endDate}
                         value={latest}
                         onChange={(e) => setLatest(e.target.value)}
-                        className="mt-1.5 w-full rounded-xl border border-ink/15 p-2 text-xs font-semibold text-ink"
+                        className="mt-1.5 w-full rounded-xl border border-ink/15 p-2 text-xs font-semibold text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                       />
                     </label>
                   </div>
 
                   <div className="grid gap-4 md:grid-cols-2">
-                    <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-paper/80 p-3.5">
+                    <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-paper/80 p-3.5 dark:bg-dark-subtle/80">
                       <input
                         type="checkbox"
                         checked={blockOnExams}
                         onChange={(e) => setBlockOnExams(e.target.checked)}
-                        className="mt-0.5 accent-[#294b3d]"
+                        className="mt-0.5 accent-forest dark:accent-lime"
                       />
                       <span className="text-xs">
-                        <strong className="block font-semibold text-ink">Avoid examinations</strong>
-                        <span className="text-ink/70">
+                        <strong className="block font-semibold text-ink dark:text-dark-ink">
+                          Avoid examinations (15x weight)
+                        </strong>
+                        <span className="text-ink/70 dark:text-dark-muted">
                           Windows overlapping MIT Manipal Mid-Term or End-Term exams will be excluded.
                         </span>
                       </span>
                     </label>
 
                     <div>
-                      <span className="text-xs font-semibold text-ink">Excluded travel dates (optional)</span>
+                      <span className="text-xs font-semibold text-ink dark:text-dark-ink">
+                        Excluded travel dates (optional)
+                      </span>
                       <div className="mt-1.5 flex gap-2">
                         <input
                           type="date"
-                          min={calendar.start_date}
-                          max={calendar.end_date}
+                          min={semesterInfo.available[selectedSemester].startDate}
+                          max={semesterInfo.available[selectedSemester].endDate}
                           value={excludedDraft}
                           onChange={(e) => setExcludedDraft(e.target.value)}
                           aria-label="Add excluded travel date"
-                          className="min-w-0 flex-1 rounded-xl border border-ink/15 p-2 text-xs"
+                          className="min-w-0 flex-1 rounded-xl border border-ink/15 p-2 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                         />
                         <button
                           type="button"
                           onClick={addExcludedDate}
                           disabled={!excludedDraft}
-                          className="inline-flex items-center gap-1 rounded-xl border border-ink/15 px-3 text-xs font-semibold disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-xl border border-ink/15 px-3 text-xs font-semibold disabled:opacity-40 dark:border-white/15 dark:text-dark-ink"
                         >
                           <Plus size={13} /> Add
                         </button>
@@ -661,8 +665,11 @@ export function AnonymousPlanner() {
                       {excluded.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {excluded.map((d) => (
-                            <span key={d} className="inline-flex items-center gap-1 rounded-full bg-paper px-2.5 py-1 text-[11px] text-ink">
-                              {d}
+                            <span
+                              key={d}
+                              className="inline-flex items-center gap-1 rounded-full bg-paper px-2.5 py-1 text-[11px] text-ink dark:bg-dark-subtle dark:text-dark-ink"
+                            >
+                              {formatIndianDate(d)}
                               <button
                                 type="button"
                                 onClick={() => setExcluded((curr) => curr.filter((x) => x !== d))}
@@ -677,8 +684,22 @@ export function AnonymousPlanner() {
                     </div>
                   </div>
 
+                  {/* Student Subgroup indicator in step 3 */}
+                  {studentSubgroup !== "all" && (
+                    <div className="rounded-xl border border-ink/10 bg-paper p-3 text-xs dark:border-white/10 dark:bg-dark-subtle">
+                      <span className="font-semibold text-forest dark:text-lime">
+                        Optimization Filter:
+                      </span>{" "}
+                      Evaluating your schedule specifically for{" "}
+                      <strong>Subgroup {studentSubgroup}</strong> (other practical subgroups are ignored).
+                    </div>
+                  )}
+
                   {preferenceErrors.length > 0 && (
-                    <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                    >
                       <strong>Check these trip details:</strong>
                       <ul className="mt-1 list-inside list-disc space-y-0.5">
                         {preferenceErrors.map((err) => (
@@ -689,20 +710,23 @@ export function AnonymousPlanner() {
                   )}
 
                   {optimizeError && (
-                    <p role="alert" className="rounded-xl bg-[#fff1ef] px-4 py-3 text-xs font-medium text-[#9e423a]">
+                    <p
+                      role="alert"
+                      className="rounded-xl bg-[#fff1ef] px-4 py-3 text-xs font-medium text-[#9e423a] dark:bg-rose-500/20 dark:text-rose-200"
+                    >
                       {optimizeError}
                     </p>
                   )}
 
-                  <div className="flex flex-col gap-3 border-t border-ink/8 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-xs text-ink/70">
+                  <div className="flex flex-col gap-3 border-t border-ink/8 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-white/10">
+                    <p className="text-xs text-ink/70 dark:text-dark-muted">
                       Ranked deterministically from MIT Manipal academic calendar. No account required.
                     </p>
                     <button
                       type="button"
                       disabled={optimizing}
                       onClick={handleFindDates}
-                      className="inline-flex items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1b3b2e] disabled:opacity-50"
+                      className="inline-flex items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3b2e] disabled:opacity-50"
                     >
                       {optimizing ? (
                         <>
@@ -720,21 +744,28 @@ export function AnonymousPlanner() {
             </section>
           )}
 
-          {/* STEP 4: Top 5 Results Display */}
+          {/* STEP 4: Top 5 Results Display with Dual Metrics and Indian Date Formatting */}
           {step === 4 && result && (
             <section
               aria-labelledby="results-heading"
-              className="rounded-3xl border border-forest bg-white p-5 sm:p-7 shadow-sm"
+              className="rounded-3xl border border-forest bg-white p-5 sm:p-7 shadow-xs dark:border-forest/50 dark:bg-dark-surface"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
                 <div>
-                  <span className="text-xs font-semibold uppercase tracking-wider text-forest">
-                    {result.calendar_name}
-                  </span>
-                  <h3 id="results-heading" className="text-2xl font-bold tracking-tight text-ink">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-forest dark:text-lime">
+                      {result.calendar_name}
+                    </span>
+                    {studentSubgroup !== "all" && (
+                      <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold text-forest dark:bg-forest/30 dark:text-lime">
+                        Subgroup {studentSubgroup}
+                      </span>
+                    )}
+                  </div>
+                  <h3 id="results-heading" className="text-2xl font-bold tracking-tight text-ink dark:text-dark-ink">
                     Top 5 Travel Windows
                   </h3>
-                  <p className="text-xs text-ink/70">
+                  <p className="text-xs text-ink/70 dark:text-dark-muted">
                     Evaluated {result.windows_evaluated} windows ({result.windows_rejected} excluded due to exam or date constraints).
                   </p>
                 </div>
@@ -743,15 +774,32 @@ export function AnonymousPlanner() {
                   <button
                     type="button"
                     onClick={() => setStep(3)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 px-4 py-2 text-xs font-semibold text-ink hover:border-forest"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 px-4 py-2 text-xs font-semibold text-ink hover:border-forest dark:border-white/15 dark:text-dark-ink dark:hover:border-lime"
                   >
                     <RefreshCw size={12} /> Search another trip
                   </button>
                 </div>
               </div>
 
+              {/* Weighting Legend Banner */}
+              <div className="mt-4 flex flex-wrap items-center gap-4 rounded-xl border border-ink/8 bg-paper p-3 text-xs dark:border-white/10 dark:bg-dark-subtle">
+                <span className="font-semibold text-ink dark:text-dark-ink">Weighting Matrix:</span>
+                <span className="inline-flex items-center gap-1 text-ink/80 dark:text-dark-muted">
+                  <span className="h-2 w-2 rounded-full bg-forest dark:bg-lime" /> Lecture: 1.0 pt
+                </span>
+                <span className="inline-flex items-center gap-1 text-ink/80 dark:text-dark-muted">
+                  <span className="h-2 w-2 rounded-full bg-amber-500" /> Practical/Lab: 4.0 pts
+                </span>
+                <span className="inline-flex items-center gap-1 text-ink/80 dark:text-dark-muted">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" /> Exam/Quiz: 15.0 pts
+                </span>
+              </div>
+
               {result.recommendations.length === 0 ? (
-                <div role="status" className="mt-6 rounded-2xl bg-amber-50 p-6 text-sm text-amber-900">
+                <div
+                  role="status"
+                  className="mt-6 rounded-2xl bg-amber-50 p-6 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+                >
                   <h4 className="font-semibold">No eligible travel windows found</h4>
                   <p className="mt-1">
                     All windows in the selected range overlap exam periods or excluded dates. Try turning off exam restrictions or extending your travel range.
@@ -762,67 +810,96 @@ export function AnonymousPlanner() {
                   {result.recommendations.map((rec) => {
                     const isSelected = selectedRank === rec.rank;
                     const isCompared = compareRanks.includes(rec.rank);
-                    const totalClasses = rec.missed_lectures + rec.missed_tutorials;
+                    const totalLectures = rec.missed_lectures + rec.missed_tutorials;
+                    const totalLabs = rec.missed_practicals;
+                    const totalExams = rec.missed_assessments;
 
                     return (
                       <article
                         key={rec.rank}
                         className={`rounded-2xl border p-4 sm:p-5 transition ${
-                          isSelected ? "border-forest/60 bg-[#f7f9f5] shadow-sm" : "border-ink/10 bg-white"
+                          isSelected
+                            ? "border-forest/60 bg-[#f7f9f5] shadow-xs dark:border-forest/60 dark:bg-dark-subtle/70"
+                            : "border-ink/10 bg-white dark:border-white/10 dark:bg-dark-surface"
                         }`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
-                            <span className="inline-flex items-center rounded-full bg-forest px-2.5 py-0.5 text-xs font-bold text-white">
+                            <span className="inline-flex items-center rounded-full bg-forest px-2.5 py-0.5 text-xs font-bold text-white dark:bg-lime dark:text-forest">
                               Option {rec.rank}
                             </span>
-                            <h4 className="mt-1.5 text-lg font-bold text-ink">
-                              {rec.departure_date} → {rec.return_date}
+                            <h4 className="mt-1.5 text-lg font-bold text-ink dark:text-dark-ink">
+                              {formatIndianDate(rec.departure_date)} → {formatIndianDate(rec.return_date)}
                             </h4>
-                            <p className="text-xs text-ink/70">
-                              {rec.duration_days} calendar days
+                            <p className="text-xs text-ink/70 dark:text-dark-muted">
+                              {rec.duration_days} calendar days ({formatIndianDateRange(rec.departure_date, rec.return_date)})
                             </p>
                           </div>
 
                           <div className="text-right">
-                            <span className="text-xl font-bold text-forest">{rec.weighted_penalty}</span>
-                            <p className="text-[11px] font-medium text-ink/80">weighted penalty</p>
+                            <span className="text-2xl font-bold text-forest dark:text-lime">
+                              {rec.weighted_penalty}
+                            </span>
+                            <p className="text-[11px] font-medium text-ink/80 dark:text-dark-muted">
+                              impact penalty score
+                            </p>
                           </div>
                         </div>
 
-                        {/* Breakdown Metrics */}
+                        {/* Dual Display: Actual Missed Counts */}
                         <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                          <div className="rounded-xl bg-white p-2.5 border border-ink/8">
-                            <span className="block text-[10px] uppercase font-semibold text-ink/80">Classes missed</span>
-                            <strong className="text-sm text-ink">{totalClasses}</strong>
+                          <div className="rounded-xl border border-ink/8 bg-white p-2.5 shadow-2xs dark:border-white/10 dark:bg-dark-surface">
+                            <span className="block text-[10px] font-semibold uppercase text-ink/70 dark:text-dark-muted">
+                              Classes missed
+                            </span>
+                            <strong className="text-sm text-ink dark:text-dark-ink">
+                              {totalLectures}
+                            </strong>
                           </div>
-                          <div className="rounded-xl bg-white p-2.5 border border-ink/8">
-                            <span className="block text-[10px] uppercase font-semibold text-ink/80">Labs missed</span>
-                            <strong className="text-sm text-ink">{rec.missed_practicals}</strong>
+
+                          <div className="rounded-xl border border-amber-300/30 bg-amber-50/50 p-2.5 shadow-2xs dark:border-amber-500/20 dark:bg-amber-500/10">
+                            <span className="block text-[10px] font-semibold uppercase text-amber-800 dark:text-amber-300">
+                              Labs missed (4x)
+                            </span>
+                            <strong className="text-sm text-amber-950 dark:text-amber-200">
+                              {totalLabs}
+                            </strong>
                           </div>
-                          <div className="rounded-xl bg-white p-2.5 border border-ink/8">
-                            <span className="block text-[10px] uppercase font-semibold text-ink/80">Other events</span>
-                            <strong className="text-sm text-ink">{rec.missed_assessments}</strong>
+
+                          <div className="rounded-xl border border-rose-300/30 bg-rose-50/50 p-2.5 shadow-2xs dark:border-rose-500/20 dark:bg-rose-500/10">
+                            <span className="block text-[10px] font-semibold uppercase text-rose-800 dark:text-rose-300">
+                              Exams missed (15x)
+                            </span>
+                            <strong className="text-sm text-rose-950 dark:text-rose-200">
+                              {totalExams}
+                            </strong>
                           </div>
-                          <div className="rounded-xl bg-white p-2.5 border border-ink/8">
-                            <span className="block text-[10px] uppercase font-semibold text-ink/80">Total sessions</span>
-                            <strong className="text-sm text-ink">{rec.missed_sessions.length}</strong>
+
+                          <div className="rounded-xl border border-ink/8 bg-white p-2.5 shadow-2xs dark:border-white/10 dark:bg-dark-surface">
+                            <span className="block text-[10px] font-semibold uppercase text-ink/70 dark:text-dark-muted">
+                              Total sessions
+                            </span>
+                            <strong className="text-sm text-ink dark:text-dark-ink">
+                              {rec.missed_sessions.length}
+                            </strong>
                           </div>
                         </div>
 
-                        {/* Explanation */}
-                        <p className="mt-3 text-xs leading-5 text-ink/80">
-                          {rec.explanation}
-                        </p>
+                        {/* Mathematical Explanation */}
+                        <div className="mt-3 rounded-lg border border-ink/8 bg-paper/60 px-3 py-2 text-xs text-ink/80 dark:border-white/8 dark:bg-dark-subtle/50 dark:text-dark-muted">
+                          <p className="leading-5">
+                            <strong>Breakdown:</strong> {rec.explanation}
+                          </p>
+                        </div>
 
                         {/* Actions */}
-                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-ink/8 pt-3 text-xs">
-                          <label className="flex items-center gap-1.5 text-ink/70 cursor-pointer">
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-ink/8 pt-3 text-xs dark:border-white/10">
+                          <label className="flex cursor-pointer items-center gap-1.5 text-ink/70 dark:text-dark-muted">
                             <input
                               type="checkbox"
                               checked={isCompared}
                               onChange={() => toggleCompare(rec.rank)}
-                              className="accent-[#294b3d]"
+                              className="accent-forest dark:accent-lime"
                             />
                             Compare
                           </label>
@@ -830,7 +907,7 @@ export function AnonymousPlanner() {
                           <button
                             type="button"
                             onClick={() => setSelectedRank(isSelected ? null : rec.rank)}
-                            className="inline-flex items-center gap-1 font-semibold text-forest hover:underline"
+                            className="inline-flex items-center gap-1 font-semibold text-forest hover:underline dark:text-lime"
                           >
                             {isSelected ? (
                               <>
@@ -844,29 +921,45 @@ export function AnonymousPlanner() {
                           </button>
                         </div>
 
-                        {/* Detailed Sessions Drawer */}
+                        {/* Detailed Sessions Drawer with Indian Date Formatting */}
                         {isSelected && (
-                          <div className="mt-3.5 rounded-xl border border-ink/10 bg-white p-3 text-xs">
-                            <h5 className="font-semibold text-ink mb-2">Missed Classes &amp; Labs</h5>
+                          <div className="mt-3.5 rounded-xl border border-ink/10 bg-white p-3 text-xs dark:border-white/10 dark:bg-dark-surface">
+                            <h5 className="mb-2 font-semibold text-ink dark:text-dark-ink">
+                              Missed Classes &amp; Labs
+                            </h5>
                             {rec.missed_sessions.length === 0 ? (
-                              <p className="text-forest font-medium">
-                                No classes or labs fall within this travel window!
+                              <p className="font-medium text-forest dark:text-lime">
+                                Zero classes or labs fall within this travel window! Perfect time to travel.
                               </p>
                             ) : (
-                              <div className="divide-y divide-ink/8">
+                              <div className="divide-y divide-ink/8 dark:divide-white/8">
                                 {rec.missed_sessions.map((ms, idx) => (
-                                  <div key={`${ms.session_id}-${idx}`} className="py-2 flex justify-between gap-2">
+                                  <div
+                                    key={`${ms.session_id}-${idx}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 py-2"
+                                  >
                                     <div>
-                                      <strong className="text-ink">{ms.subject}</strong>
-                                      <span className="ml-1 text-[11px] text-ink/80 capitalize">
+                                      <strong className="text-ink dark:text-dark-ink">
+                                        {ms.subject}
+                                      </strong>
+                                      <span className="ml-1 text-[11px] capitalize text-ink/80 dark:text-dark-muted">
                                         ({ms.session_type})
                                       </span>
-                                      <p className="text-[11px] text-ink/80">
-                                        Date: {ms.date} · {ms.start_time.slice(0, 5)}–{ms.end_time.slice(0, 5)}
+                                      <p className="text-[11px] text-ink/70 dark:text-dark-muted">
+                                        {formatIndianDateWithWeekday(ms.date)} ·{" "}
+                                        {ms.start_time.slice(0, 5)}–{ms.end_time.slice(0, 5)}
                                       </p>
                                     </div>
-                                    <span className="text-[11px] font-medium text-ink/80">
-                                      weight {ms.weight}
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                        ms.session_type === "practical"
+                                          ? "bg-amber-500/15 text-amber-900 dark:bg-amber-500/30 dark:text-amber-200"
+                                          : ms.session_type === "examination"
+                                          ? "bg-rose-500/15 text-rose-900 dark:bg-rose-500/30 dark:text-rose-200"
+                                          : "bg-forest/10 text-forest dark:bg-forest/30 dark:text-lime"
+                                      }`}
+                                    >
+                                      penalty weight: {ms.weight}
                                     </span>
                                   </div>
                                 ))}
@@ -882,32 +975,41 @@ export function AnonymousPlanner() {
 
               {/* Side-by-side comparison table */}
               {compareRanks.length >= 2 && (
-                <div className="mt-7 overflow-x-auto rounded-2xl border border-ink/10 bg-white p-4">
-                  <h4 className="font-semibold text-sm mb-3">Compare Selected Windows</h4>
+                <div className="mt-7 overflow-x-auto rounded-2xl border border-ink/10 bg-white p-4 dark:border-white/10 dark:bg-dark-surface">
+                  <h4 className="mb-3 text-sm font-semibold text-ink dark:text-dark-ink">
+                    Compare Selected Windows
+                  </h4>
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-paper text-ink/70">
+                    <thead className="border-b border-ink/10 bg-paper text-ink/70 dark:border-white/10 dark:bg-dark-subtle dark:text-dark-muted">
                       <tr>
                         <th className="p-2.5 font-semibold">Window</th>
                         <th className="p-2.5 font-semibold">Days</th>
-                        <th className="p-2.5 font-semibold">Classes</th>
-                        <th className="p-2.5 font-semibold">Labs</th>
-                        <th className="p-2.5 font-semibold">Other</th>
-                        <th className="p-2.5 font-semibold">Penalty</th>
+                        <th className="p-2.5 font-semibold">Classes (1x)</th>
+                        <th className="p-2.5 font-semibold">Labs (4x)</th>
+                        <th className="p-2.5 font-semibold">Exams (15x)</th>
+                        <th className="p-2.5 font-semibold">Total Penalty</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-ink/8">
+                    <tbody className="divide-y divide-ink/8 dark:divide-white/8">
                       {result.recommendations
                         .filter((r) => compareRanks.includes(r.rank))
                         .map((r) => (
                           <tr key={r.rank}>
-                            <td className="p-2.5 font-semibold text-ink">
-                              Option {r.rank}: {r.departure_date} → {r.return_date}
+                            <td className="p-2.5 font-semibold text-ink dark:text-dark-ink">
+                              Option {r.rank}: {formatIndianDate(r.departure_date)} →{" "}
+                              {formatIndianDate(r.return_date)}
                             </td>
                             <td className="p-2.5">{r.duration_days}</td>
                             <td className="p-2.5">{r.missed_lectures + r.missed_tutorials}</td>
-                            <td className="p-2.5">{r.missed_practicals}</td>
-                            <td className="p-2.5">{r.missed_assessments}</td>
-                            <td className="p-2.5 font-bold text-forest">{r.weighted_penalty}</td>
+                            <td className="p-2.5 font-medium text-amber-700 dark:text-amber-400">
+                              {r.missed_practicals}
+                            </td>
+                            <td className="p-2.5 font-medium text-rose-700 dark:text-rose-400">
+                              {r.missed_assessments}
+                            </td>
+                            <td className="p-2.5 font-bold text-forest dark:text-lime">
+                              {r.weighted_penalty}
+                            </td>
                           </tr>
                         ))}
                     </tbody>
@@ -916,13 +1018,13 @@ export function AnonymousPlanner() {
               )}
 
               {/* Optional account save note */}
-              <div className="mt-8 rounded-2xl border border-ink/10 bg-paper p-4 text-xs text-ink/70 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink/10 bg-paper p-4 text-xs text-ink/70 dark:border-white/10 dark:bg-dark-subtle dark:text-dark-muted">
                 <p>
                   Happy with your dates? Sign in to save this plan to your account, or keep traveling anonymously.
                 </p>
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-1 rounded-full border border-ink/15 bg-white px-3.5 py-1.5 font-semibold text-forest hover:border-forest"
+                  className="inline-flex items-center gap-1 rounded-full border border-ink/15 bg-white px-3.5 py-1.5 font-semibold text-forest hover:border-forest dark:border-white/15 dark:bg-dark-surface dark:text-lime dark:hover:border-lime"
                 >
                   <Bookmark size={13} /> Sign in to save
                 </Link>

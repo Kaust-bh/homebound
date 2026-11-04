@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { enumerateDates, validateTripPreferences } from "./planning";
+import {
+  detectSemester,
+  enumerateDates,
+  formatIndianDate,
+  formatIndianDateRange,
+  formatIndianDateWithWeekday,
+  validateTripPreferences,
+} from "./planning";
 
 describe("travel planning inputs", () => {
   it("validates duration and inclusive date range", () => {
@@ -17,5 +24,80 @@ describe("travel planning inputs", () => {
 
   it("enumerates inclusive calendar dates", () => {
     expect(enumerateDates("2027-02-27", "2027-03-01")).toEqual(["2027-02-27", "2027-02-28", "2027-03-01"]);
+  });
+});
+
+describe("Indian date formatting (DD/MM/YY)", () => {
+  it("formats ISO strings to DD/MM/YY without timezone drift", () => {
+    expect(formatIndianDate("2026-09-14")).toBe("14/09/26");
+    expect(formatIndianDate("2027-01-04")).toBe("04/01/27");
+    expect(formatIndianDate("2026-12-21")).toBe("21/12/26");
+    expect(formatIndianDate("")).toBe("");
+    expect(formatIndianDate(null)).toBe("");
+  });
+
+  it("formats date ranges consistently", () => {
+    expect(formatIndianDateRange("2026-09-14", "2026-09-20")).toBe("14/09/26 – 20/09/26");
+    expect(formatIndianDateRange("2027-01-15", "2027-01-19")).toBe("15/01/27 – 19/01/27");
+  });
+
+  it("formats dates with deterministic weekday", () => {
+    // 2026-09-14 is a Monday
+    expect(formatIndianDateWithWeekday("2026-09-14")).toBe("Mon, 14/09/26");
+    // 2027-01-04 is a Monday
+    expect(formatIndianDateWithWeekday("2027-01-04")).toBe("Mon, 04/01/27");
+  });
+});
+
+describe("MIT Manipal semester detection", () => {
+  it("detects odd semester (Jul-Dec) accurately from date", () => {
+    const res = detectSemester(null, "2026-09-15");
+    expect(res.current.semester).toBe("odd");
+    expect(res.current.academicYear).toBe("2026-27");
+    expect(res.current.startDate).toBe("2026-07-13");
+    expect(res.current.endDate).toBe("2026-12-21");
+    expect(res.available.odd.label).toContain("Odd Semester 2026-27");
+    expect(res.available.even.label).toContain("Even Semester 2026-27");
+  });
+
+  it("detects even semester (Jan-Jun) accurately from date", () => {
+    const res = detectSemester(null, "2027-02-10");
+    expect(res.current.semester).toBe("even");
+    expect(res.current.academicYear).toBe("2026-27");
+    expect(res.current.startDate).toBe("2027-01-04");
+    expect(res.current.endDate).toBe("2027-06-26");
+  });
+
+  it("infers semester from timetable session dates over current date", () => {
+    // Reference date is in Odd semester, but timetable has sessions in February 2027 (Even semester)
+    const timetableSessions = [
+      { date: "2027-02-01" },
+      { date: "2027-02-08" },
+      { date: "2027-03-05" },
+    ];
+    const res = detectSemester(null, timetableSessions, "2026-09-15");
+    expect(res.current.semester).toBe("even");
+    expect(res.current.startDate).toBe("2027-01-04");
+  });
+
+  it("refines boundaries using central academic calendar events taking multi-day event end dates into account", () => {
+    const mockCalendar = {
+      start_date: "2026-07-13",
+      end_date: "2027-06-26",
+      events: [
+        { start_date: "2026-09-14", end_date: "2026-09-19", title: "Mid-Term Exams" },
+        { start_date: "2026-12-14", end_date: "2026-12-21", title: "Odd semester Makeup Exams" },
+        { start_date: "2027-01-04", end_date: "2027-01-04", title: "Even semester Reopening" },
+        { start_date: "2027-05-10", end_date: "2027-05-23", title: "Even semester End-semester Exams" },
+        { start_date: "2027-06-14", end_date: "2027-06-26", title: "Even semester Makeup Exams" },
+      ],
+    };
+
+    const res = detectSemester(mockCalendar, "2026-10-01");
+    expect(res.current.semester).toBe("odd");
+    expect(res.current.startDate).toBe("2026-07-13");
+    expect(res.current.endDate).toBe("2026-12-21");
+    expect(res.available.even.startDate).toBe("2027-01-04");
+    expect(res.available.even.endDate).toBe("2027-06-26");
   });
 });

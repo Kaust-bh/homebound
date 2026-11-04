@@ -117,7 +117,7 @@ def test_practical_weight_and_count_are_higher_than_lecture() -> None:
     result = optimize(value)
     option = optimize(isolate_window(value, date(2025, 1, 6))).recommendations[0]
     assert option.missed_practicals == 1
-    assert option.weighted_penalty == 4
+    assert option.weighted_penalty == 5  # 1 (lecture) + 4 (practical) = 5
 
 
 def test_exam_event_is_hard_constraint_by_default() -> None:
@@ -146,7 +146,7 @@ def test_exam_can_be_soft_constraint_when_user_disables_block() -> None:
     result = optimize(request(events=[exam], block_on_exams=False))
     overlap = optimize(isolate_window(request(events=[exam], block_on_exams=False), date(2025, 1, 6))).recommendations[0]
     assert overlap.missed_assessments == 1
-    assert overlap.weighted_penalty == 10
+    assert overlap.weighted_penalty == 15
 
 
 def test_linked_calendar_event_does_not_double_count_session() -> None:
@@ -162,7 +162,7 @@ def test_linked_calendar_event_does_not_double_count_session() -> None:
     result = optimize(value).recommendations[0]
     assert len(result.missed_sessions) == 1
     assert result.missed_assessments == 1
-    assert result.weighted_penalty == 5
+    assert result.weighted_penalty == 15
 
 
 def test_weekend_only_trip_has_zero_cost_when_schedule_is_weekdays() -> None:
@@ -283,7 +283,7 @@ def test_custom_weights_override_defaults_without_zeroing_other_types() -> None:
         weights={SessionType.LECTURE: 2},
     )
     assert value.weights[SessionType.LECTURE] == 2
-    assert value.weights[SessionType.PRACTICAL] == 3
+    assert value.weights[SessionType.PRACTICAL] == 4
 
 
 def test_excluded_windows_do_not_increment_evaluated_count() -> None:

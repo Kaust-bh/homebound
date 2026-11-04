@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <linearGradient id="forest-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2c5a48"/>
+      <stop offset="100%" stop-color="#1d3b2f"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#0a1410" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <!-- Background Rounded Rect -->
+  <rect width="512" height="512" rx="112" fill="url(#forest-grad)"/>
+
+  <!-- Subtle inner border -->
+  <rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="#d9f27b" stroke-opacity="0.15" stroke-width="4"/>
+
+  <!-- Homebound Airplane Emblem in vibrant lime -->
+  <g transform="translate(256, 256) scale(1.05)" filter="url(#shadow)">
+    <!-- Plane Body & Wings (Centered & angled at ~45 deg) -->
+    <path d="M 28 -148
+             C 22 -156, -6 -160, -22 -146
+             C -32 -136, -34 -116, -30 -86
+             L -30 -22
+             L -156 36
+             C -170 42, -172 60, -160 68
+             C -152 73, -140 72, -126 64
+             L -30 20
+             L -30 84
+             L -68 114
+             C -76 120, -74 136, -62 140
+             C -56 142, -48 140, -38 132
+             L 0 102
+             L 38 132
+             C 48 140, 56 142, 62 140
+             C 74 136, 76 120, 68 114
+             L 30 84
+             L 30 20
+             L 126 64
+             C 140 72, 152 73, 160 68
+             C 172 60, 170 42, 156 36
+             L 30 -22
+             L 30 -86
+             C 34 -116, 32 -136, 28 -148 Z"
+          fill="#d9f27b" />
+  </g>
+</svg>

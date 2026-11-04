@@ -14,7 +14,7 @@ class DraftValidationError(ValueError):
 
 def verify_session_draft(draft: SessionDraft) -> AcademicSession:
     try:
-        values = draft.model_dump(exclude={"source", "warnings"}, exclude_none=True)
+        values = draft.model_dump(exclude={"source", "warnings", "confidence", "notes"}, exclude_none=True)
         if draft.date:
             values["date"] = date.fromisoformat(draft.date)
         if draft.start_time:

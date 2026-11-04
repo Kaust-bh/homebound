@@ -138,6 +138,8 @@ export async function optimizeAnonymous(
     room: s.room?.trim() || null,
     faculty: s.faculty?.trim() || null,
     batch: s.batch?.trim() || null,
+    parent_section: s.parent_section?.trim() || null,
+    subgroup: s.subgroup?.trim() || null,
   }));
 
   const response = await fetch(`${apiBase}/api/optimize/anonymous`, {
@@ -151,6 +153,8 @@ export async function optimizeAnonymous(
         latest_return: preferences.latest_return,
         excluded_dates: preferences.excluded_dates,
         block_on_exams: preferences.block_on_exams,
+        student_subgroup: preferences.student_subgroup || null,
+        student_section: preferences.student_section || null,
         max_results: 5,
       },
       overrides: [],
