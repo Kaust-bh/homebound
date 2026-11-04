@@ -72,7 +72,7 @@ export default function DashboardPage() {
               </p>
               <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Semesters</h1>
               <p className="mt-1 text-sm text-ink/75 dark:text-dark-muted">
-                Manage your saved schedules and verified academic calendars.
+                Manage your saved class schedules and semester travel plans.
               </p>
             </div>
             <Link
@@ -98,7 +98,7 @@ export default function DashboardPage() {
             <div className="mt-8 rounded-3xl border border-dashed border-ink/20 bg-white p-10 text-center shadow-xs dark:border-white/15 dark:bg-dark-surface sm:p-14">
               <h2 className="text-xl font-semibold">No semesters yet</h2>
               <p className="mt-2 max-w-md mx-auto text-sm text-ink/75 dark:text-dark-muted">
-                Create a semester to save and verify your timetable and academic calendar for persistent travel planning.
+                Create a semester to save and verify your weekly timetable with MIT Manipal&apos;s central academic calendar.
               </p>
               <Link
                 href="/semesters/new"

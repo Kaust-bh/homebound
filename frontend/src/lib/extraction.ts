@@ -59,6 +59,7 @@ export interface ExtractionRecord {
   kind: ExtractionKind;
   status: "needs_review" | "verified";
   file_name: string;
+  semester_id?: string | null;
   sessions: SessionDraft[];
   events: EventDraft[];
   warnings: ExtractionWarning[];

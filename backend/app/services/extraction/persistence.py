@@ -297,6 +297,7 @@ def extraction_record_response(db: Session, row: ExtractionRow) -> ExtractionRec
         kind=ExtractionKind(row.extraction_kind),
         status=status,
         file_name=row.document.file_name,
+        semester_id=row.document.semester_id,
         created_at=row.created_at,
         sessions=sessions,
         events=events,

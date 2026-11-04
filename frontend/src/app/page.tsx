@@ -4,7 +4,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { SiteFooter } from "@/components/SiteFooter";
 
 const steps = [
-  { number: "01", title: "Bring your schedule", detail: "Upload your timetable and academic calendar. You review every detail before it counts." },
+  { number: "01", title: "Bring your schedule", detail: "Upload your weekly timetable. Homebound already knows MIT Manipal's academic calendar. You review every detail before it counts." },
   { number: "02", title: "Set your kind of trip", detail: "Choose how long you want to be away and the dates that work for you." },
   { number: "03", title: "See the trade-offs", detail: "Compare the best windows by classes, labs and assessments you would miss." },
 ];

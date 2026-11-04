@@ -5,20 +5,29 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
-  Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Edit2,
   Grid,
+  Info,
   List,
   MapPin,
   Plus,
+  Save,
   Trash2,
   Users,
   X,
 } from "lucide-react";
-import { canVerifyTimetable, SessionDraft, SessionType, Weekday } from "@/lib/extraction";
+import {
+  canVerifyTimetable,
+  ExtractionWarning,
+  SessionDraft,
+  SessionType,
+  Weekday,
+} from "@/lib/extraction";
 
 const DAYS_OF_WEEK: Weekday[] = [
   "monday",
@@ -123,10 +132,16 @@ function getTypeStyles(type?: string | null) {
   }
 }
 
-interface TimetablePreviewProps {
+export interface TimetablePreviewProps {
   sessions: SessionDraft[];
   onSessionsChange: (sessions: SessionDraft[]) => void;
   onConfirm: () => void;
+  confirmLabel?: string;
+  confirming?: boolean;
+  isDirty?: boolean;
+  onSaveEdits?: () => void;
+  saving?: boolean;
+  externalWarnings?: ExtractionWarning[];
   studentLabBatch?: "all" | "1" | "2";
   onLabBatchChange?: (batch: "all" | "1" | "2") => void;
   studentSubgroup?: string;
@@ -139,6 +154,12 @@ export function TimetablePreview({
   sessions,
   onSessionsChange,
   onConfirm,
+  confirmLabel,
+  confirming = false,
+  isDirty = false,
+  onSaveEdits,
+  saving = false,
+  externalWarnings = [],
   studentLabBatch = "all",
   onLabBatchChange,
   studentSubgroup = "all",
@@ -149,6 +170,7 @@ export function TimetablePreview({
   const [activeTab, setActiveTab] = useState<"grid" | "table">("grid");
   const [editingSession, setEditingSession] = useState<SessionDraft | null>(null);
   const [isNewSession, setIsNewSession] = useState(false);
+  const [expandedWarningGroup, setExpandedWarningGroup] = useState<string | null>(null);
 
   // Subgroups detected across practical sessions
   const detectedSubgroups = useMemo(() => {
@@ -236,7 +258,6 @@ export function TimetablePreview({
     let tutorials = 0;
     let exams = 0;
     let warningsCount = 0;
-    let overlapsCount = 0;
 
     sessions.forEach((s) => {
       const type = (s.session_type || "lecture").toLowerCase();
@@ -247,9 +268,6 @@ export function TimetablePreview({
 
       if (s.warnings && s.warnings.length > 0) {
         warningsCount += s.warnings.length;
-        if (s.warnings.some((w) => typeof w === "string" && w.toLowerCase().includes("overlap"))) {
-          overlapsCount++;
-        }
       }
     });
 
@@ -259,12 +277,11 @@ export function TimetablePreview({
       practicals,
       tutorials,
       exams,
-      warningsCount,
-      overlapsCount,
+      warningsCount: warningsCount + externalWarnings.length,
     };
-  }, [sessions]);
+  }, [sessions, externalWarnings]);
 
-  // Validation
+  // Validation Check
   const isTimetableValid = useMemo(() => canVerifyTimetable(sessions), [sessions]);
 
   const validationErrors = useMemo(() => {
@@ -274,16 +291,125 @@ export function TimetablePreview({
     }
     sessions.forEach((s, idx) => {
       if (!s.subject || s.subject.trim() === "") {
-        errors.push(`Row ${idx + 1}: Subject name is required.`);
+        errors.push(`Session ${idx + 1}: Subject / course name is required.`);
       }
       if (!s.start_time || !s.end_time) {
-        errors.push(`Row ${idx + 1} (${s.subject || "Class"}): Start and end times are required.`);
+        errors.push(`Session ${idx + 1} (${s.subject || "Unnamed"}): Start and end times are required.`);
       } else if (parseTimeToMinutes(s.end_time) <= parseTimeToMinutes(s.start_time)) {
-        errors.push(`Row ${idx + 1} (${s.subject || "Class"}): End time must be after start time.`);
+        errors.push(`Session ${idx + 1} (${s.subject || "Unnamed"}): End time (${s.end_time}) must be after start time (${s.start_time}).`);
       }
     });
     return errors;
   }, [sessions]);
+
+  // Grouped and Deduplicated Warnings
+  const groupedWarnings = useMemo(() => {
+    const groups: Array<{
+      id: string;
+      category: "critical" | "batch" | "overlap" | "notes";
+      title: string;
+      count: number;
+      critical: boolean;
+      description: string;
+      sessions: SessionDraft[];
+      messages?: string[];
+    }> = [];
+
+    // 1. Critical Validation Incomplete Sessions
+    const criticalSessions = sessions.filter(
+      (s) =>
+        !s.subject?.trim() ||
+        !s.start_time ||
+        !s.end_time ||
+        parseTimeToMinutes(s.end_time) <= parseTimeToMinutes(s.start_time)
+    );
+    if (criticalSessions.length > 0) {
+      groups.push({
+        id: "critical-issues",
+        category: "critical",
+        title: "Incomplete Session Details",
+        count: criticalSessions.length,
+        critical: true,
+        description: "Missing course names or invalid time ranges. These must be resolved before confirmation.",
+        sessions: criticalSessions,
+      });
+    }
+
+    // 2. Ambiguous Practicals / Lab Batches
+    if (ambiguousPracticals.length > 0) {
+      groups.push({
+        id: "batch-warnings",
+        category: "batch",
+        title: "Unconfirmed Lab Batches",
+        count: ambiguousPracticals.length,
+        critical: false,
+        description: "Practical sessions that need a confirmed lab batch (Batch 1 or Batch 2) so other students aren't penalized for missing labs they don't attend.",
+        sessions: ambiguousPracticals,
+      });
+    }
+
+    // 3. Overlapping Sessions
+    const overlapping: SessionDraft[] = [];
+    for (let i = 0; i < sessions.length; i++) {
+      for (let j = i + 1; j < sessions.length; j++) {
+        const a = sessions[i];
+        const b = sessions[j];
+        if (a.day && b.day && a.day.toLowerCase() === b.day.toLowerCase()) {
+          const aStart = parseTimeToMinutes(a.start_time);
+          const aEnd = parseTimeToMinutes(a.end_time);
+          const bStart = parseTimeToMinutes(b.start_time);
+          const bEnd = parseTimeToMinutes(b.end_time);
+          if (aStart < bEnd && bStart < aEnd) {
+            const sameBatch =
+              !a.lab_batch ||
+              !b.lab_batch ||
+              a.lab_batch === "both" ||
+              b.lab_batch === "both" ||
+              a.lab_batch === b.lab_batch;
+            if (sameBatch) {
+              if (!overlapping.some((s) => s.id === a.id)) overlapping.push(a);
+              if (!overlapping.some((s) => s.id === b.id)) overlapping.push(b);
+            }
+          }
+        }
+      }
+    }
+    if (overlapping.length > 0) {
+      groups.push({
+        id: "overlap-warnings",
+        category: "overlap",
+        title: "Concurrent / Overlapping Classes",
+        count: overlapping.length,
+        critical: false,
+        description: "Sessions scheduled during the same time window. Common for electives or alternating bi-weekly labs.",
+        sessions: overlapping,
+      });
+    }
+
+    // 4. Extraction Document Notes (Deduplicated)
+    if (externalWarnings && externalWarnings.length > 0) {
+      const msgCount = new Map<string, number>();
+      externalWarnings.forEach((w) => {
+        const text = w.message || w.code;
+        msgCount.set(text, (msgCount.get(text) || 0) + 1);
+      });
+      const uniqueMessages = Array.from(msgCount.entries()).map(([text, count]) =>
+        count > 1 ? `${count} occurrences: ${text}` : text
+      );
+      groups.push({
+        id: "document-notes",
+        category: "notes",
+        title: "Document Extraction Notes",
+        count: externalWarnings.length,
+        critical: false,
+        description: "Automated OCR notes and parser suggestions from the uploaded file.",
+        sessions: [],
+        messages: uniqueMessages,
+      });
+    }
+
+    return groups;
+  }, [sessions, ambiguousPracticals, externalWarnings]);
 
   // Filtered session check based on student lab batch & subgroup
   const isSessionActiveForSubgroup = (session: SessionDraft): boolean => {
@@ -324,27 +450,29 @@ export function TimetablePreview({
     onSessionsChange(sessions.filter((_, idx) => idx !== index));
   }
 
-  function addSession() {
-    onSessionsChange([
-      ...sessions,
-      {
-        id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        subject: "",
-        session_type: "lecture",
-        day: "monday",
-        start_time: "09:00",
-        end_time: "10:00",
-        parent_section: studentSection || (detectedSections[0] ?? ""),
-        subgroup: studentSubgroup !== "all" ? studentSubgroup : "",
-        warnings: [],
-      },
-    ]);
-  }
-
   // Modal Editing Handlers
   function handleOpenEdit(session: SessionDraft) {
     setEditingSession({ ...session });
     setIsNewSession(false);
+  }
+
+  function handleOpenCreate() {
+    setEditingSession({
+      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      subject: "",
+      subject_code: "",
+      session_type: "lecture",
+      day: "monday",
+      start_time: "09:00",
+      end_time: "10:00",
+      room: "",
+      faculty: "",
+      parent_section: studentSection || (detectedSections[0] ?? ""),
+      subgroup: studentSubgroup !== "all" ? studentSubgroup : "",
+      lab_batch: "both",
+      warnings: [],
+    });
+    setIsNewSession(true);
   }
 
   function handleSaveModalSession() {
@@ -355,7 +483,7 @@ export function TimetablePreview({
       onSessionsChange([...sessions, editingSession]);
     } else {
       onSessionsChange(
-        sessions.map((s) => (s.id === editingSession.id ? editingSession : s)),
+        sessions.map((s) => (s.id === editingSession.id ? editingSession : s))
       );
     }
     setEditingSession(null);
@@ -372,9 +500,9 @@ export function TimetablePreview({
       <div className="rounded-2xl border border-ink/10 bg-paper/60 p-4 sm:p-5 dark:border-white/10 dark:bg-dark-surface/60">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-3 dark:border-white/10">
           <div>
-            <h4 className="text-sm font-bold text-ink dark:text-dark-ink">
+            <h3 className="text-sm font-bold text-ink dark:text-dark-ink">
               Extraction &amp; Accuracy Dashboard
-            </h4>
+            </h3>
             <p className="text-xs text-ink/70 dark:text-dark-muted">
               Parsed deterministically through multi-pass verification.
             </p>
@@ -446,6 +574,112 @@ export function TimetablePreview({
             </strong>
           </div>
         </div>
+
+        {/* Grouped & Deduplicated Warning Summary */}
+        {groupedWarnings.length > 0 && (
+          <div
+            aria-label="Extraction warnings summary"
+            className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs dark:bg-amber-500/15"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 pb-2.5">
+              <div className="flex items-center gap-2 font-bold text-amber-950 dark:text-amber-200">
+                <AlertTriangle size={15} />
+                <span>Extraction &amp; Timetable Warnings ({groupedWarnings.length} categories)</span>
+              </div>
+              <span className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
+                Click any warning category to review or jump to affected classes.
+              </span>
+            </div>
+
+            <div className="mt-3 space-y-2">
+              {groupedWarnings.map((group) => {
+                const isExpanded = expandedWarningGroup === group.id;
+
+                return (
+                  <div
+                    key={group.id}
+                    className="rounded-lg border border-amber-300/50 bg-white/80 p-3 transition dark:border-white/10 dark:bg-dark-surface"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            group.critical
+                              ? "bg-rose-500/20 text-rose-800 dark:bg-rose-500/30 dark:text-rose-200"
+                              : "bg-amber-500/20 text-amber-900 dark:bg-amber-500/30 dark:text-amber-200"
+                          }`}
+                        >
+                          {group.count} {group.count === 1 ? "issue" : "issues"}
+                        </span>
+                        <strong className="font-semibold text-ink dark:text-dark-ink">
+                          {group.title}
+                        </strong>
+                        {group.critical && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                            Required to Confirm
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedWarningGroup(isExpanded ? null : group.id)
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-forest hover:underline dark:text-lime"
+                      >
+                        {isExpanded ? (
+                          <>
+                            Hide details <ChevronUp size={13} />
+                          </>
+                        ) : (
+                          <>
+                            View classes ({group.sessions.length || (group.messages?.length ?? 0)}){" "}
+                            <ChevronDown size={13} />
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                      {group.description}
+                    </p>
+
+                    {/* Expanded details */}
+                    {isExpanded && (
+                      <div className="mt-3 border-t border-ink/8 pt-2.5 dark:border-white/10">
+                        {group.sessions.length > 0 ? (
+                          <div className="flex flex-wrap gap-2">
+                            {group.sessions.map((s) => (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => handleOpenEdit(s)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 bg-paper px-2.5 py-1 text-xs font-medium text-ink transition hover:border-forest hover:bg-white dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                              >
+                                <Edit2 size={11} className="text-forest dark:text-lime" />
+                                <span>{s.subject || "Unnamed Class"}</span>
+                                <span className="opacity-60">
+                                  ({s.day ? DAY_SHORT[s.day] : "Day"} {s.start_time?.slice(0, 5)})
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : group.messages && group.messages.length > 0 ? (
+                          <ul className="list-inside list-disc space-y-1 text-[11px] text-ink/75 dark:text-dark-muted">
+                            {group.messages.map((msg, i) => (
+                              <li key={i}>{msg}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Ambiguous practical sessions confirmation banner */}
         {ambiguousPracticals.length > 0 && (
@@ -595,7 +829,7 @@ export function TimetablePreview({
 
         <button
           type="button"
-          onClick={addSession}
+          onClick={handleOpenCreate}
           className="inline-flex items-center gap-1.5 rounded-xl border border-forest/20 bg-forest/5 px-3.5 py-1.5 text-xs font-semibold text-forest transition hover:bg-forest/10 dark:border-forest/40 dark:bg-forest/20 dark:text-lime"
         >
           <Plus size={14} /> Add Class
@@ -623,7 +857,7 @@ export function TimetablePreview({
                 const nextSlotMinutes = slotMinutes + 60;
 
                 return (
-                  <div key={slot} className="grid grid-cols-7 min-h-[64px]">
+                  <div key={slot} className="grid grid-cols-7 min-h-[68px]">
                     {/* Time Column */}
                     <div className="border-r border-ink/8 p-2 text-center text-[11px] font-mono font-medium text-ink/50 dark:border-white/8 dark:text-dark-muted">
                       {slot}
@@ -645,6 +879,12 @@ export function TimetablePreview({
                           {daySessions.map((session) => {
                             const styles = getTypeStyles(session.session_type);
                             const isActive = isSessionActiveForSubgroup(session);
+                            const hasWarning =
+                              (session.warnings && session.warnings.length > 0) ||
+                              !session.subject?.trim() ||
+                              (session.session_type === "practical" &&
+                                (session.lab_batch === "unknown" ||
+                                  (!session.lab_batch && !session.subgroup && !session.batch)));
 
                             return (
                               <div
@@ -670,6 +910,11 @@ export function TimetablePreview({
                                     {styles.weightLabel}
                                   </span>
                                 </div>
+                                {session.subject_code && (
+                                  <span className="block text-[10px] font-mono opacity-70">
+                                    {session.subject_code}
+                                  </span>
+                                )}
                                 <div className="mt-1 flex items-center justify-between text-[10px] opacity-80">
                                   <span>
                                     {session.start_time?.slice(0, 5)}–{session.end_time?.slice(0, 5)}
@@ -686,6 +931,18 @@ export function TimetablePreview({
                                     <span className="truncate max-w-[45px]">{session.room}</span>
                                   )}
                                 </div>
+                                {hasWarning && (
+                                  <div className="mt-1 flex items-center gap-1 text-[9px] font-bold text-amber-800 dark:text-amber-300">
+                                    <AlertTriangle size={10} className="shrink-0" />
+                                    <span className="truncate">
+                                      {!session.subject?.trim()
+                                        ? "Incomplete"
+                                        : session.lab_batch === "unknown"
+                                        ? "Needs Batch"
+                                        : "Review note"}
+                                    </span>
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
@@ -711,7 +968,7 @@ export function TimetablePreview({
             {activeTab === "grid" ? "Detailed Session List" : "Quick Inline Edit"}
           </span>
           <span className="text-[11px] text-ink/70 dark:text-dark-muted">
-            Edit fields directly or click the class block in the grid above.
+            Edit fields directly or click any class block in the grid above.
           </span>
         </div>
         <div className="max-h-96 overflow-y-auto">
@@ -719,12 +976,12 @@ export function TimetablePreview({
             <thead className="sticky top-0 bg-paper text-ink/70 dark:bg-dark-subtle dark:text-dark-muted">
               <tr>
                 <th className="p-3 font-semibold">Subject</th>
+                <th className="p-3 font-semibold">Code</th>
                 <th className="p-3 font-semibold">Type</th>
                 <th className="p-3 font-semibold">Day</th>
                 <th className="p-3 font-semibold">Start</th>
                 <th className="p-3 font-semibold">End</th>
                 <th className="p-3 font-semibold">Lab Batch</th>
-                <th className="p-3 font-semibold">Subgroup</th>
                 <th className="p-3 font-semibold">Room</th>
                 <th className="p-3 font-semibold text-right">Action</th>
               </tr>
@@ -748,6 +1005,16 @@ export function TimetablePreview({
                         placeholder="Course name"
                         className="w-full rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                         aria-label={`Subject for row ${index + 1}`}
+                      />
+                    </td>
+                    <td className="p-2.5">
+                      <input
+                        type="text"
+                        value={session.subject_code ?? ""}
+                        onChange={(e) => updateSession(index, "subject_code", e.target.value)}
+                        placeholder="e.g. CS2101"
+                        className="w-20 rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                        aria-label={`Subject code for row ${index + 1}`}
                       />
                     </td>
                     <td className="p-2.5">
@@ -803,7 +1070,7 @@ export function TimetablePreview({
                         className="rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                         aria-label={`Lab batch for row ${index + 1}`}
                       >
-                        <option value="both">Both</option>
+                        <option value="both">Both Batches</option>
                         <option value="1">Batch 1</option>
                         <option value="2">Batch 2</option>
                         <option value="unknown">Unknown</option>
@@ -812,23 +1079,9 @@ export function TimetablePreview({
                     <td className="p-2.5">
                       <input
                         type="text"
-                        value={session.original_subgroup ?? session.subgroup ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value.toUpperCase();
-                          updateSession(index, "original_subgroup", val);
-                          updateSession(index, "subgroup", val);
-                        }}
-                        placeholder="Source code"
-                        className="w-16 rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
-                        aria-label={`Subgroup for row ${index + 1}`}
-                      />
-                    </td>
-                    <td className="p-2.5">
-                      <input
-                        type="text"
                         value={session.room ?? ""}
                         onChange={(e) => updateSession(index, "room", e.target.value)}
-                        placeholder="Optional"
+                        placeholder="Room"
                         className="w-20 rounded-lg border border-ink/15 px-2 py-1 text-xs dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                         aria-label={`Room for row ${index + 1}`}
                       />
@@ -837,11 +1090,19 @@ export function TimetablePreview({
                       <div className="flex items-center justify-end gap-1">
                         <button
                           type="button"
-                          onClick={() => removeSession(index)}
-                          aria-label={`Remove row ${index + 1}`}
-                          className="rounded p-1 text-ink/60 hover:text-rose-700 dark:text-dark-muted dark:hover:text-rose-400"
+                          onClick={() => handleOpenEdit(session)}
+                          className="rounded-lg p-1 text-ink/60 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                          title="Open details in modal"
                         >
-                          <Trash2 size={14} />
+                          <Edit2 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeSession(index)}
+                          className="rounded-lg p-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                          title="Delete class"
+                        >
+                          <Trash2 size={13} />
                         </button>
                       </div>
                     </td>
@@ -874,34 +1135,59 @@ export function TimetablePreview({
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-ink/8 dark:border-white/10">
         <button
           type="button"
-          onClick={addSession}
+          onClick={handleOpenCreate}
           className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-white px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-forest dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink dark:hover:border-lime"
         >
           <Plus size={14} /> Add another class
         </button>
 
-        <button
-          type="button"
-          disabled={!isTimetableValid || validationErrors.length > 0}
-          onClick={onConfirm}
-          className="inline-flex items-center gap-2 rounded-full bg-forest px-6 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1b3b2e] disabled:opacity-45 shadow-2xs"
-        >
-          <span>Timetable looks correct.</span>
-          <span>Confirm timetable ({sessions.length} classes)</span>
-          <ArrowRight size={14} />
-        </button>
+        <div className="flex items-center gap-2">
+          {onSaveEdits && (
+            <button
+              type="button"
+              disabled={saving || !isDirty}
+              onClick={onSaveEdits}
+              className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-white px-4 py-2.5 text-xs font-semibold text-ink transition hover:border-forest disabled:opacity-40 dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink"
+            >
+              <Save size={14} /> Save Edits
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={!isTimetableValid || validationErrors.length > 0 || confirming}
+            onClick={onConfirm}
+            className="inline-flex items-center gap-2 rounded-full bg-forest px-6 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1b3b2e] disabled:opacity-45 shadow-2xs dark:bg-lime dark:text-forest dark:hover:bg-[#a6d850]"
+          >
+            {confirming ? (
+              <>
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                <span>Confirming timetable...</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={14} />
+                <span>{confirmLabel || `Confirm timetable (${sessions.length} classes)`}</span>
+                <ArrowRight size={14} />
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
-      {/* Modal for editing a specific session clicked from the grid */}
+      {/* Modal for editing a specific session clicked from the grid or table */}
       {editingSession && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-label={isNewSession ? "Add Class Session" : "Edit Class Session"}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-2xs"
         >
           <div className="w-full max-w-md rounded-3xl border border-ink/10 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-dark-surface dark:text-dark-ink">
             <div className="flex items-center justify-between border-b border-ink/8 pb-3 dark:border-white/10">
-              <h4 className="text-base font-bold">Edit Class Session</h4>
+              <h4 className="text-base font-bold">
+                {isNewSession ? "Add Class Session" : "Edit Class Session"}
+              </h4>
               <button
                 type="button"
                 onClick={() => setEditingSession(null)}
@@ -921,11 +1207,24 @@ export function TimetablePreview({
                     setEditingSession({ ...editingSession, subject: e.target.value })
                   }
                   placeholder="e.g. Operating Systems Lab"
-                  className="mt-1"
+                  className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold">Subject Code</label>
+                  <input
+                    type="text"
+                    value={editingSession.subject_code || ""}
+                    onChange={(e) =>
+                      setEditingSession({ ...editingSession, subject_code: e.target.value.toUpperCase() })
+                    }
+                    placeholder="e.g. CS2101"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                  />
+                </div>
+
                 <div>
                   <label className="block font-semibold">Session Type</label>
                   <select
@@ -936,7 +1235,7 @@ export function TimetablePreview({
                         session_type: e.target.value as SessionType,
                       })
                     }
-                    className="mt-1 capitalize"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs capitalize text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   >
                     {SESSION_TYPES.map((t) => (
                       <option key={t} value={t}>
@@ -945,7 +1244,9 @@ export function TimetablePreview({
                     ))}
                   </select>
                 </div>
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold">Day of Week</label>
                   <select
@@ -956,7 +1257,7 @@ export function TimetablePreview({
                         day: e.target.value as Weekday,
                       })
                     }
-                    className="mt-1 capitalize"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs capitalize text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   >
                     {ALL_WEEKDAYS.map((d) => (
                       <option key={d} value={d}>
@@ -965,30 +1266,43 @@ export function TimetablePreview({
                     ))}
                   </select>
                 </div>
+
+                <div>
+                  <label className="block font-semibold">Faculty / Teacher</label>
+                  <input
+                    type="text"
+                    value={editingSession.faculty || ""}
+                    onChange={(e) =>
+                      setEditingSession({ ...editingSession, faculty: e.target.value })
+                    }
+                    placeholder="e.g. Dr. Sharma"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold">Start Time</label>
+                  <label className="block font-semibold">Start Time *</label>
                   <input
                     type="time"
                     value={editingSession.start_time?.slice(0, 5) || "09:00"}
                     onChange={(e) =>
                       setEditingSession({ ...editingSession, start_time: e.target.value })
                     }
-                    className="mt-1"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold">End Time</label>
+                  <label className="block font-semibold">End Time *</label>
                   <input
                     type="time"
                     value={editingSession.end_time?.slice(0, 5) || "10:00"}
                     onChange={(e) =>
                       setEditingSession({ ...editingSession, end_time: e.target.value })
                     }
-                    className="mt-1"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
                   />
                 </div>
               </div>
@@ -1062,13 +1376,17 @@ export function TimetablePreview({
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-ink/8 pt-4 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => handleDeleteModalSession(editingSession.id)}
-                className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
-              >
-                <Trash2 size={13} /> Delete Class
-              </button>
+              {!isNewSession ? (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteModalSession(editingSession.id)}
+                  className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                >
+                  <Trash2 size={13} /> Delete Class
+                </button>
+              ) : (
+                <div />
+              )}
 
               <div className="flex items-center gap-2">
                 <button
@@ -1082,9 +1400,9 @@ export function TimetablePreview({
                   type="button"
                   disabled={!editingSession.subject || !editingSession.subject.trim()}
                   onClick={handleSaveModalSession}
-                  className="rounded-xl bg-forest px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3b2e] disabled:opacity-40"
+                  className="rounded-xl bg-forest px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3b2e] disabled:opacity-40 dark:bg-lime dark:text-forest dark:hover:bg-[#a6d850]"
                 >
-                  Save Class
+                  {isNewSession ? "Add Class" : "Save Class"}
                 </button>
               </div>
             </div>

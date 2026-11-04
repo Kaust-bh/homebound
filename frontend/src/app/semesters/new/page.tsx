@@ -74,7 +74,7 @@ export default function NewSemesterPage() {
               Set your semester dates
             </h1>
             <p className="mt-2 text-sm text-ink/70 dark:text-dark-muted">
-              Add verified timetable and academic calendar documents after creating it.
+              Upload and verify your weekly timetable after creating it. MIT Manipal&apos;s academic calendar is centrally applied.
             </p>
 
             <div className="mt-8 space-y-5">

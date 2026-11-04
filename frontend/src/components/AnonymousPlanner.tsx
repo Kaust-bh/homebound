@@ -439,6 +439,67 @@ export function AnonymousPlanner() {
 
             {step === 1 && (
               <div className="mt-6 space-y-5">
+                {/* Optional Lab Batch Selector Before Upload */}
+                <div
+                  aria-label="Pre-upload lab batch selection"
+                  className="rounded-2xl border border-ink/10 bg-paper/60 p-4 sm:p-5 dark:border-white/10 dark:bg-dark-subtle/50"
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-forest dark:text-lime">
+                          <Users size={14} /> Lab Batch
+                        </span>
+                        <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-semibold text-forest dark:bg-lime/20 dark:text-lime">
+                          Optional
+                        </span>
+                      </div>
+                      <h4 className="mt-1 text-sm font-bold text-ink dark:text-dark-ink">
+                        Which lab batch are you in?
+                      </h4>
+                      <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
+                        Know your lab batch? This helps us calculate missed classes more accurately. You can skip this and confirm later.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setStudentLabBatch("1")}
+                        className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                          studentLabBatch === "1"
+                            ? "bg-forest text-lime shadow-2xs"
+                            : "border border-ink/15 bg-white text-ink hover:border-forest dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink"
+                        }`}
+                      >
+                        Batch 1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudentLabBatch("2")}
+                        className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                          studentLabBatch === "2"
+                            ? "bg-forest text-lime shadow-2xs"
+                            : "border border-ink/15 bg-white text-ink hover:border-forest dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink"
+                        }`}
+                      >
+                        Batch 2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudentLabBatch("all")}
+                        className={`rounded-xl px-3.5 py-1.5 text-xs transition ${
+                          studentLabBatch === "all"
+                            ? "border-2 border-forest bg-forest/5 font-semibold text-forest dark:border-lime dark:text-lime"
+                            : "border border-ink/10 text-ink/60 hover:text-ink dark:border-white/10 dark:text-dark-muted"
+                        }`}
+                      >
+                        Not sure / Skip
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 {/* AI Timetable helper integration */}
                 <AiTimetableHelper />
 

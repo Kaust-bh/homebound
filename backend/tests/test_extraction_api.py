@@ -200,3 +200,25 @@ def test_patch_after_verification_requires_reverification() -> None:
     assert patched.status_code == 200
     assert patched.json()["status"] == "needs_review"
     assert patched.json()["verified_sessions"] is None
+
+
+def test_extraction_record_includes_semester_id_and_verifies_to_completion() -> None:
+    semester_id = create_test_semester(client)
+    res = client.post(
+        "/api/upload/timetable",
+        files={"file": ("schedule.csv", csv_bytes([["Subject", "Day", "Start", "End", "Type"], ["Physics II", "Wednesday", "11:00", "12:00", "Lecture"]]), "text/csv")},
+        data={"semester_id": semester_id},
+    )
+    assert res.status_code == 201
+    record = res.json()
+    assert record["semester_id"] == semester_id
+    assert record["status"] == "needs_review"
+
+    # Verify confirmation endpoint returns verified status and preserves semester_id
+    verify_res = client.post(f"/api/extraction/{record['id']}/verify")
+    assert verify_res.status_code == 200
+    verified_data = verify_res.json()
+    assert verified_data["status"] == "verified"
+    assert verified_data["semester_id"] == semester_id
+    assert len(verified_data["verified_sessions"]) == 1
+    assert verified_data["verified_sessions"][0]["subject"] == "Physics II"

@@ -42,4 +42,35 @@ describe("verification readiness", () => {
     const event: EventDraft = { id: "e-2", title: "Exam", warnings: [] };
     expect(canVerifyCalendar([event])).toBe(false);
   });
+
+  it("validates timetable sessions with lab batch assignments", () => {
+    const labSession: SessionDraft = {
+      ...validSession,
+      id: "lab-1",
+      session_type: "practical",
+      lab_batch: "1",
+      original_subgroup: "H1",
+      parent_section: "Section H",
+    };
+    expect(canVerifyTimetable([labSession])).toBe(true);
+
+    const labSession2: SessionDraft = {
+      ...validSession,
+      id: "lab-2",
+      session_type: "practical",
+      lab_batch: "2",
+      original_subgroup: "H2",
+    };
+    expect(canVerifyTimetable([labSession2])).toBe(true);
+  });
+
+  it("rejects sessions where end time is before or equal to start time", () => {
+    expect(canVerifyTimetable([{ ...validSession, start_time: "10:00", end_time: "09:00" }])).toBe(false);
+    expect(canVerifyTimetable([{ ...validSession, start_time: "10:00", end_time: "10:00" }])).toBe(false);
+  });
+
+  it("rejects sessions with whitespace-only or empty subjects", () => {
+    expect(canVerifyTimetable([{ ...validSession, subject: "" }])).toBe(false);
+    expect(canVerifyTimetable([{ ...validSession, subject: "   " }])).toBe(false);
+  });
 });

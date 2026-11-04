@@ -427,13 +427,18 @@ test("timetable upload page displays AI assistant instructions, external links, 
   const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(a11y.violations).toEqual([]);
 
-  // Switching to calendar hides the timetable AI assistant
-  await page.getByRole("button", { name: /Academic calendar/ }).click();
-  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).not.toBeVisible();
+  // Optional lab batch selector is present and functional
+  await expect(page.getByRole("heading", { name: "Which lab batch are you in?" })).toBeVisible();
+  const b1 = page.getByRole("button", { name: "Batch 1" });
+  const b2 = page.getByRole("button", { name: "Batch 2" });
+  const bSkip = page.getByRole("button", { name: "Not sure / Skip" });
+  await expect(b1).toBeVisible();
+  await expect(b2).toBeVisible();
+  await expect(bSkip).toBeVisible();
 
-  // Switching back to timetable restores it
-  await page.getByRole("button", { name: /Weekly timetable/ }).click();
-  await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
+  await b1.click();
+  await b2.click();
+  await bSkip.click();
 });
 
 test("anonymous student lands on page, views MIT Manipal calendar, uploads CSV, and optimizes", async ({ page }) => {
@@ -444,9 +449,13 @@ test("anonymous student lands on page, views MIT Manipal calendar, uploads CSV, 
   await expect(page.getByRole("heading", { name: "MIT Manipal Academic Calendar" })).toBeVisible();
   await expect(page.getByText("MIT Manipal Academic Calendar 2026–2027")).toBeVisible();
 
-  // Timetable upload section with AI helper
+  // Timetable upload section with AI helper & optional lab batch selection
   await expect(page.getByRole("heading", { name: "Upload your timetable CSV" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Which lab batch are you in?" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
+
+  // Optionally select Batch 1 before upload
+  await page.getByRole("button", { name: "Batch 1" }).first().click();
 
   // Upload timetable CSV
   const csvData = "Subject,Code,Day,Start,End,Type\nAlgorithms,CS2101,Monday,09:00,10:00,lecture\nNetworks Lab,CS2102,Wednesday,14:00,17:00,practical\n";
@@ -457,10 +466,33 @@ test("anonymous student lands on page, views MIT Manipal calendar, uploads CSV, 
     buffer: Buffer.from(csvData),
   });
 
-  // Step 2: Review and confirm sessions
+  // Step 2: Review and confirm sessions in weekly grid
   await expect(page.getByRole("heading", { name: /Review & confirm your classes/i })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Subject for row 1" })).toHaveValue("Algorithms");
-  await expect(page.getByRole("textbox", { name: "Subject for row 2" })).toHaveValue("Networks Lab");
+  await expect(page.getByRole("button", { name: "Weekly Grid" })).toBeVisible();
+
+  // Verify class blocks appear in the weekly grid
+  await expect(page.getByText("Algorithms").first()).toBeVisible();
+  await expect(page.getByText("Networks Lab").first()).toBeVisible();
+
+  // Test interactive session edit via modal
+  await page.getByText("Algorithms").first().click();
+  await expect(page.getByRole("heading", { name: "Edit Class Session" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // Test adding a class session via modal
+  await page.getByRole("button", { name: "Add Class" }).click();
+  const addModal = page.getByRole("dialog", { name: "Add Class Session" });
+  await expect(addModal).toBeVisible();
+  await addModal.getByPlaceholder("e.g. Operating Systems Lab").fill("Database Systems");
+  await addModal.getByRole("button", { name: "Add Class" }).click();
+  await expect(page.getByText("Database Systems").first()).toBeVisible();
+
+  // Test deleting the added session via table or modal
+  await page.getByText("Database Systems").first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete Class" }).click();
+  await expect(page.getByText("Database Systems")).not.toBeVisible();
+
+  // Confirm timetable and proceed
   await page.getByRole("button", { name: /Confirm timetable/i }).click();
 
   // Step 3: Set trip preferences

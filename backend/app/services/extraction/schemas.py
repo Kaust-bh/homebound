@@ -81,6 +81,7 @@ class ExtractionRecord(BaseModel):
     kind: ExtractionKind
     status: ExtractionStatus = ExtractionStatus.NEEDS_REVIEW
     file_name: str
+    semester_id: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     sessions: list[SessionDraft] = Field(default_factory=list)
     events: list[EventDraft] = Field(default_factory=list)

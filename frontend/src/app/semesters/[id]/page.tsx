@@ -166,14 +166,13 @@ export default function SemesterPage() {
                   ? `Verified · version ${semester.timetable_version}`
                   : "No verified timetable"
               }
-              href={`/upload?semester_id=${id}&kind=timetable`}
+              href={`/upload?semester_id=${id}`}
               button="Upload Timetable"
             />
             <Status
               title="Academic Calendar"
-              status={semester.calendar_verified_at ? "Verified" : "No verified calendar"}
-              href={`/upload?semester_id=${id}&kind=calendar`}
-              button="Upload Calendar"
+              status="Centrally maintained MIT Manipal calendar is automatically applied for holidays, exams and events."
+              badge="Central Calendar Applied"
             />
           </section>
 
@@ -284,22 +283,30 @@ function Status({
   status,
   href,
   button,
+  badge,
 }: {
   title: string;
   status: string;
-  href: string;
-  button: string;
+  href?: string;
+  button?: string;
+  badge?: string;
 }) {
   return (
     <article className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
       <h2 className="text-base font-bold text-ink dark:text-dark-ink">{title}</h2>
       <p className="mt-2 text-xs text-ink/70 dark:text-dark-muted">{status}</p>
-      <Link
-        href={href}
-        className="mt-5 inline-flex rounded-full bg-forest px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3b2e] dark:bg-lime dark:text-forest dark:hover:bg-[#a6d850]"
-      >
-        {button}
-      </Link>
+      {href && button ? (
+        <Link
+          href={href}
+          className="mt-5 inline-flex rounded-full bg-forest px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3b2e] dark:bg-lime dark:text-forest dark:hover:bg-[#a6d850]"
+        >
+          {button}
+        </Link>
+      ) : badge ? (
+        <span className="mt-5 inline-flex items-center rounded-full bg-forest/10 px-3 py-1 text-xs font-semibold text-forest dark:bg-lime/20 dark:text-lime">
+          {badge}
+        </span>
+      ) : null}
     </article>
   );
 }
