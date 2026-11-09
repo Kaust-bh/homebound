@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -191,9 +191,40 @@ class CentralCalendarCreateRequest(BaseModel):
 class AnonymousOptimizationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    institution: Optional[str] = "mit_manipal"
     sessions: list[AcademicSession] = Field(min_length=1)
     preferences: TripPreferences
     overrides: list[ScheduleOverride] = Field(default_factory=list)
+
+
+class DateEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    institution: Optional[str] = "mit_manipal"
+    sessions: list[AcademicSession] = Field(min_length=1)
+    departure_date: date
+    return_date: date
+    student_subgroup: Optional[str] = None
+    student_section: Optional[str] = None
+    student_lab_batch: Optional[Literal["1", "2"]] = None
+    block_on_exams: bool = True
+    overrides: list[ScheduleOverride] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> DateEvaluationRequest:
+        if self.return_date < self.departure_date:
+            raise ValueError("return_date must be on or after departure_date")
+        return self
+
+
+class InstitutionCalendarStatusResponse(BaseModel):
+    institution_id: str
+    name: str
+    campus: str
+    calendar_status: str
+    message: str
+    is_verified: bool
+    event_count: int = 0
 
 
 class AnonymousOptimizationResponse(BaseModel):

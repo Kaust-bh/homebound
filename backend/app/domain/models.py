@@ -76,6 +76,9 @@ class AcademicSession(BaseModel):
     original_subgroup: Optional[str] = None
     weeks: Optional[list[int]] = None
     week_offset: Optional[Literal[0, 1]] = None
+    institution_id: Optional[str] = "mit_manipal"
+    raw_slot: Optional[str] = None
+    course_type: Optional[str] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -90,6 +93,7 @@ class AcademicSession(BaseModel):
         original_subgroup = data.get("original_subgroup")
         parent_section = data.get("parent_section")
         session_type = data.get("session_type")
+        institution_id = data.get("institution_id") or "mit_manipal"
 
         # Normalize explicit lab_batch if string
         if isinstance(lab_batch, str):
@@ -107,19 +111,26 @@ class AcademicSession(BaseModel):
         effective_sg = original_subgroup or subgroup or batch
         if effective_sg and isinstance(effective_sg, str) and not data.get("lab_batch"):
             sg_clean = effective_sg.strip()
-            # Check pattern like H1, A1, B1, Batch 1
-            import re
-            m = re.search(r"\b([A-Z])?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", sg_clean, re.IGNORECASE)
-            if m:
-                digit = m.group(2) or m.group(3)
-                data["lab_batch"] = digit
-                if not data.get("original_subgroup"):
-                    data["original_subgroup"] = sg_clean
-                letter = m.group(1)
-                if letter and not parent_section:
-                    data["parent_section"] = f"Section {letter.upper()}"
-            elif sg_clean.lower() in ("both", "all", "whole class"):
-                data["lab_batch"] = "both"
+            # For VIT institutions, theory slots (A1, B1, etc.) should not be interpreted as lab batches or sections
+            if institution_id in ("vit_vellore", "vit_chennai"):
+                if not data.get("lab_batch"):
+                    # If it's a lecture, it applies to all students in that registered slot
+                    if session_type == SessionType.LECTURE or session_type == "lecture":
+                        data["lab_batch"] = "both"
+            else:
+                # MIT Manipal pattern like H1, A1, B1, Batch 1
+                import re
+                m = re.search(r"\b([A-Z])?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", sg_clean, re.IGNORECASE)
+                if m:
+                    digit = m.group(2) or m.group(3)
+                    data["lab_batch"] = digit
+                    if not data.get("original_subgroup"):
+                        data["original_subgroup"] = sg_clean
+                    letter = m.group(1)
+                    if letter and not parent_section:
+                        data["parent_section"] = f"Section {letter.upper()}"
+                elif sg_clean.lower() in ("both", "all", "whole class"):
+                    data["lab_batch"] = "both"
 
         # Auto-set original_subgroup if subgroup is provided
         if subgroup and not data.get("original_subgroup"):
@@ -310,7 +321,7 @@ class MissedSession(BaseModel):
 class Recommendation(BaseModel):
     departure_date: Date
     return_date: Date
-    duration_days: int = Field(ge=2, le=21)
+    duration_days: int = Field(ge=1)
     missed_sessions: list[MissedSession]
     missed_lectures: int = Field(ge=0)
     missed_tutorials: int = Field(ge=0)

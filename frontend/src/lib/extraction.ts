@@ -34,6 +34,9 @@ export interface SessionDraft {
   subgroup?: string | null;
   lab_batch?: LabBatch | null;
   original_subgroup?: string | null;
+  institution_id?: string | null;
+  raw_slot?: string | null;
+  course_type?: string | null;
   confidence?: "high" | "medium" | "low" | null;
   notes?: string | null;
   source?: SourceReference | null;

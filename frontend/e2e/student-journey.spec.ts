@@ -320,88 +320,21 @@ test("student registers, verifies synthetic data, plans, saves and revisits hist
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("login never puts credentials in the URL before hydration", async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  const email = "synthetic-login@example.test";
-  const password = "synthetic-password-not-real";
-  let submittedMethod = "";
-
-  await page.route("**/login", async (route) => {
-    if (route.request().method() === "POST") {
-      submittedMethod = route.request().method();
-      await route.fulfill({ status: 200, contentType: "text/html", body: "Form submission intercepted for regression test." });
-      return;
-    }
-    await route.continue();
-  });
+test("obsolete login and registration routes redirect immediately to home", async ({ page }) => {
   await page.goto("/login");
-  const loginForm = page.locator("form");
-  await expect(loginForm).toHaveAttribute("method", "post");
-  await loginForm.getByLabel("Email").fill(email);
-  await loginForm.getByLabel("Password").fill(password);
-  await loginForm.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
 
-  await expect.poll(() => submittedMethod).toBe("POST");
-  expect(page.url()).not.toContain(email);
-  expect(page.url()).not.toContain(password);
-  expect(new URL(page.url()).search).toBe("");
-  await context.close();
+  await page.goto("/register");
+  await expect(page).toHaveURL(/\/$/);
 });
 
-test("login becomes interactive after hydration and sends credentials by POST", async ({ page }) => {
-  const email = "synthetic-hydration@example.test";
-  const password = "synthetic-password-not-real";
-  const loginGetUrls: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "GET" && request.url().includes("/login")) loginGetUrls.push(request.url());
-  });
-  await page.route("**/auth/v1/token**", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "invalid_grant", error_description: "Synthetic login rejection" }) }));
-  await page.goto("/login");
-  const loginForm = page.locator('form[data-hydrated="true"]');
-  await expect(loginForm).toBeVisible();
-  const authRequestPromise = page.waitForRequest((request) => request.url().includes("/auth/v1/token") && request.method() === "POST");
-  await loginForm.getByLabel("Email").fill(email);
-  await loginForm.getByLabel("Password").fill(password);
-  await loginForm.getByRole("button", { name: "Sign in" }).click();
-  const authRequest = await authRequestPromise;
-  expect(JSON.parse(authRequest.postData() ?? "{}")).toMatchObject({ email, password });
-  await expect(page.locator('p[role="alert"]')).toContainText("Synthetic login rejection");
-  expect(page.url()).not.toContain(email);
-  expect(page.url()).not.toContain(password);
-  expect(loginGetUrls.every((url) => !url.includes(email) && !url.includes(password))).toBeTruthy();
-});
-
-test("expired Supabase session returns the student to sign-in", async ({ page }) => {
-  test.skip(!enabled, "Configure a dedicated Supabase test project and credentials for expired-token checks.");
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const projectRef = new URL(supabaseUrl).hostname.split(".")[0];
-  await page.addInitScript((storageKey) => {
-    localStorage.setItem(storageKey, JSON.stringify({ access_token: "expired-access-token", refresh_token: "expired-refresh-token", expires_at: 1, expires_in: 1, token_type: "bearer", user: { id: "expired-test-user" } }));
-  }, `sb-${projectRef}-auth-token`);
-  await page.route(`${supabaseUrl}/auth/v1/token**`, (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "invalid_grant", error_description: "Refresh token expired" }) }));
+test("obsolete dashboard redirects to local timetable library", async ({ page }) => {
   await page.goto("/dashboard");
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/timetable$/);
 });
 
 test("timetable upload page displays AI assistant instructions, external links, and copyable prompt", async ({ page }) => {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ladwkxvvuibzukkfzzcp.supabase.co";
-  const projectRef = new URL(supabaseUrl).hostname.split(".")[0];
-  await page.addInitScript((storageKey) => {
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify({
-        access_token: "synthetic-valid-token",
-        refresh_token: "synthetic-refresh-token",
-        expires_at: Math.floor(Date.now() / 1000) + 3600,
-        expires_in: 3600,
-        token_type: "bearer",
-        user: { id: "synthetic-user-uuid", email: "student@example.test" },
-      }),
-    );
-  }, `sb-${projectRef}-auth-token`);
-
-  await page.goto("/upload?semester_id=test-semester-uuid&kind=timetable");
+  await page.goto("/upload");
   await expect(page.getByRole("heading", { name: "Already have your timetable? Let AI format it." })).toBeVisible();
   await expect(page.getByText("Don't have a CSV? Use AI to convert your timetable.")).toBeVisible();
 
@@ -507,4 +440,277 @@ test("anonymous student lands on page, views MIT Manipal calendar, uploads CSV, 
   // Accessibility check on landing page results
   const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(a11y.violations).toEqual([]);
+});
+
+test("Homebound V3.0 Phase 1: local timetable persists across reload, supports backup, and purges cleanly", async ({ page }) => {
+  const sampleCsv = `Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup
+Deep Learning,CS3101,Monday,09:00,10:00,lecture,AB5 204,Dr. Rao,Section H,both,Section H
+Computer Networks Lab,CS3103,Wednesday,14:00,17:00,practical,Lab 3,Dr. Rao,Section H,1,H1
+`;
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: /MIT Manipal Academic Calendar/i })).toBeVisible();
+
+  // Step 1: Upload timetable
+  const fileInput = page.locator('input[type="file"]');
+  await fileInput.setInputFiles({
+    name: "deep_learning_schedule.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(sampleCsv),
+  });
+
+  // Verify it enters Step 2 (Review) and displays save indicator
+  await expect(page.getByRole("heading", { name: "Review & confirm your classes" })).toBeVisible();
+  await expect(page.getByText("Deep Learning").first()).toBeVisible();
+  await expect(page.getByText(/Saved on device/i)).toBeVisible();
+
+  // Reload page to verify IndexedDB persistence
+  await page.reload();
+
+  // Verify "Saved Schedule Available" banner is present
+  await expect(page.getByText(/Saved Schedule Available/i)).toBeVisible();
+  await expect(page.getByText(/2 class sessions saved on this device/i)).toBeVisible();
+
+  // Click resume to verify sessions restored
+  await page.getByRole("button", { name: /Open Weekly Grid/i }).click();
+  await expect(page.getByRole("heading", { name: "Review & confirm your classes" })).toBeVisible();
+  await expect(page.getByText("Deep Learning").first()).toBeVisible();
+
+  // Open Data & Backup Modal
+  await page.getByRole("button", { name: /Data & Backup/i }).click();
+  await expect(page.getByRole("heading", { name: "My Local Schedule Data" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download Backup (.json)" })).toBeVisible();
+
+  // Switch to Danger Zone tab and clear all data
+  await page.getByRole("button", { name: "Delete Data" }).click();
+  await page.getByRole("button", { name: "Clear All Local Data" }).click();
+  await page.getByRole("button", { name: "Yes, Delete Everything" }).click();
+
+  await expect(page.getByText(/All local schedules, preferences, and cached data have been deleted/i)).toBeVisible();
+
+  // Close modal
+  await page.getByRole("button", { name: "Close dialog" }).click();
+
+  // Verify application reset to clean state without saved schedule banner
+  await expect(page.getByText(/Saved Schedule Available/i)).not.toBeVisible();
+  await expect(page.getByText("Drop your timetable CSV here")).toBeVisible();
+});
+
+test("Homebound V3.0 Phase 2: complete account-free journey across upload, timetable library, planning, settings, and local reset", async ({ page }) => {
+  const sampleCsv = `Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup
+Deep Learning,CS3101,Monday,09:00,10:00,lecture,AB5 204,Dr. Rao,Section H,both,Section H
+Computer Networks Lab,CS3103,Wednesday,14:00,17:00,practical,Lab 3,Dr. Rao,Section H,1,H1
+`;
+
+  // 1. Open Homebound without authentication
+  await page.goto("/");
+  await expect(page.getByText(/academic travel planning/i).first()).toBeVisible();
+
+  // 2. Open dedicated upload route
+  await page.goto("/upload");
+  await expect(page.getByRole("heading", { name: "Upload your weekly timetable." })).toBeVisible();
+
+  // 3. Optional batch selection
+  await page.getByRole("button", { name: "Batch 1" }).click();
+
+  // 4. Upload timetable file
+  const fileInput = page.locator('input[type="file"]');
+  await fileInput.setInputFiles({
+    name: "phase2_schedule.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(sampleCsv),
+  });
+
+  // Click continue to review
+  await page.getByRole("button", { name: /Continue to review/i }).click();
+
+  // 5. Lands on /timetable review grid
+  await expect(page).toHaveURL(/\/timetable$/, { timeout: 10000 });
+  await expect(page.getByRole("heading", { name: "Weekly Timetable Review" })).toBeVisible();
+  await expect(page.getByText("Saved on device").first()).toBeVisible();
+  await expect(page.getByText("Deep Learning").first()).toBeVisible();
+
+  // 6. Confirm and Plan Travel
+  await page.getByRole("button", { name: /Confirm & Plan Travel/i }).click();
+
+  // 7. Lands on /planning
+  await expect(page).toHaveURL(/\/planning$/, { timeout: 10000 });
+  await expect(page.getByRole("heading", { name: "Travel Recommendations" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your Trip Preferences" })).toBeVisible();
+
+  // 8. Generate travel windows
+  await page.getByRole("button", { name: /Find Travel Windows/i }).click();
+  await expect(page.getByRole("heading", { name: "Top Travel Windows" })).toBeVisible();
+  await expect(page.getByText("Option 1", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Weighted Penalty").first()).toBeVisible();
+
+  // 9. Reload browser and verify data persistence in /timetable
+  await page.goto("/timetable");
+  await expect(page.getByRole("heading", { name: "Weekly Timetable Review" })).toBeVisible();
+  await expect(page.getByText("Deep Learning").first()).toBeVisible();
+
+  // 10. Navigate to /settings
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Platform & Data Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MIT Manipal" })).toBeVisible();
+
+  // 11. Create a new semester in Settings
+  await page.getByRole("button", { name: /Add Semester/i }).click();
+  await page.getByPlaceholder("e.g. Even Semester 2026-27").fill("Even Semester 2026-27");
+  await page.getByRole("button", { name: "Save Semester" }).click();
+  await expect(page.getByText("Created and switched to semester: \"Even Semester 2026-27\".").first()).toBeVisible();
+
+  // 12. Delete all local data in Danger Zone
+  await page.getByRole("button", { name: "Clear All Local Data" }).click();
+  await page.getByRole("button", { name: "Yes, Delete Everything" }).click();
+  await expect(page.getByText(/All local schedules, history, and settings have been completely cleared/i)).toBeVisible();
+
+  // 13. Verify timetable library is now empty
+  await page.goto("/timetable");
+  await expect(page.getByRole("heading", { name: "No timetable saved on this device" })).toBeVisible();
+});
+
+test("V3.0 Phase 3: Multi-institution switching and calendar verification notices", async ({ page }) => {
+  // 1. Start at settings page
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Platform & Data Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MIT Manipal" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "VIT Vellore" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "VIT Chennai" })).toBeVisible();
+
+  // 2. Switch institution to VIT Vellore
+  await page.locator('[data-institution-id="vit_vellore"]').getByRole("button", { name: "Select" }).click();
+  await expect(page.getByText(/Active institution switched to VIT Vellore/i)).toBeVisible();
+
+  // 3. Header should reflect VIT Vellore
+  await expect(page.locator("header").getByText("VIT Vellore").first()).toBeVisible();
+
+  // 4. Navigate to /planning and verify academic calendar pending notice
+  await page.goto("/planning");
+  await expect(page.getByRole("heading", { name: "Academic calendar verification pending" })).toBeVisible();
+  await expect(page.getByText(/Authoritative calendar dates and exam schedules for Vellore Institute of Technology, Vellore/i).or(page.getByText(/Academic calendar verification pending for Vellore Institute of Technology, Vellore/i))).toBeVisible();
+
+  // 5. Navigate to /upload and verify VIT FFCS messaging
+  await page.goto("/upload");
+  await expect(page.getByText("Vellore Institute of Technology, Vellore")).toBeVisible();
+  await expect(page.getByText(/VTOP course registration/i)).toBeVisible();
+
+  // 6. Switch back to MIT Manipal in Settings
+  await page.goto("/settings");
+  await page.locator('[data-institution-id="mit_manipal"]').getByRole("button", { name: "Select" }).click();
+  await expect(page.getByText(/Active institution switched to MIT Manipal/i)).toBeVisible();
+  await expect(page.locator("header").getByText("MIT Manipal").first()).toBeVisible();
+});
+
+test("V3.0 Phase 4: Flight discovery prefill, date editing, academic impact recalculation, and Skyscanner URL generation", async ({ page, context }) => {
+  const sampleCsv = `Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup
+Deep Learning,CS3101,Monday,09:00,10:00,lecture,AB5 204,Dr. Rao,Section H,both,Section H
+Computer Networks Lab,CS3103,Wednesday,14:00,17:00,practical,Lab 3,Dr. Rao,Section H,1,H1
+Compiler Design,CS3105,Friday,10:00,11:00,lecture,AB5 204,Dr. Rao,Section H,both,Section H
+`;
+
+  // 1. Ensure MIT Manipal is selected
+  await page.goto("/settings");
+  const mitBtn = page.locator('[data-institution-id="mit_manipal"]').getByRole("button", { name: "Select" });
+  if (await mitBtn.isVisible()) {
+    await mitBtn.click();
+    await expect(page.getByText(/Active institution switched to MIT Manipal/i)).toBeVisible();
+  }
+
+  // 2. Upload timetable to populate local IndexedDB
+  await page.goto("/upload");
+  await page.getByRole("button", { name: "Batch 1" }).click();
+  const fileInput = page.locator('input[type="file"]');
+  await fileInput.setInputFiles({
+    name: "phase4_schedule.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(sampleCsv),
+  });
+  await page.getByRole("button", { name: /Continue to review/i }).click();
+  await expect(page).toHaveURL(/\/timetable$/, { timeout: 10000 });
+  await page.getByRole("button", { name: /Confirm & Plan Travel/i }).click();
+
+  // 3. Lands on /planning
+  await expect(page).toHaveURL(/\/planning$/, { timeout: 10000 });
+
+  // 4. Set travel preferences and find windows
+  await page.locator('#pref-duration').fill("4");
+  await page.getByLabel("Earliest Departure").fill("2026-08-01");
+  await page.getByLabel("Latest Return").fill("2026-08-25");
+  await page.getByRole("button", { name: /Find Travel Windows/i }).click();
+
+  // 5. Optimization results load
+  await expect(page.getByRole("heading", { name: "Top Travel Windows" })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("Option 1", { exact: true }).first()).toBeVisible();
+
+  // 6. Flight Discovery card is rendered and prefilled
+  const flightSection = page.getByRole("region", { name: "Flight Discovery" });
+  await expect(flightSection).toBeVisible();
+  await flightSection.scrollIntoViewIfNeeded();
+
+  // Verify MIT Manipal airport suggestions exist
+  await expect(flightSection.getByRole("button", { name: /IXE/i })).toBeVisible();
+  await expect(flightSection.getByRole("button", { name: /BLR/i })).toBeVisible();
+  await expect(flightSection.getByRole("button", { name: /GOI/i })).toBeVisible();
+
+  // Verify disclosure notice is visible
+  await expect(
+    flightSection.getByText(/You will be redirected to Skyscanner in a new tab/i)
+  ).toBeVisible();
+
+  // 7. Verify prefilled dates match Option 1
+  const outboundInput = flightSection.locator('input[type="date"]').first();
+  const returnInput = flightSection.locator('input[type="date"]').nth(1);
+  const initialOutbound = await outboundInput.inputValue();
+  const initialReturn = await returnInput.inputValue();
+  expect(initialOutbound).toBeTruthy();
+  expect(initialReturn).toBeTruthy();
+
+  // 8. Modify outbound date to test real-time academic impact recalculation
+  // Move outbound date 2 days earlier (e.g. 2026-07-30 instead of 2026-08-01)
+  const [year, month, day] = initialOutbound.split("-").map(Number);
+  const earlierDate = new Date(year, month - 1, Math.max(1, day - 2));
+  const newOutboundVal = earlierDate.toISOString().slice(0, 10);
+
+  await outboundInput.fill(newOutboundVal);
+
+  // 9. Verify comparison card appears with delta calculations and reset button
+  await expect(
+    flightSection.getByRole("heading", { name: /Modified Dates Academic Impact Comparison/i })
+  ).toBeVisible({ timeout: 10000 });
+  await expect(flightSection.getByText("Missed Lectures")).toBeVisible();
+  await expect(flightSection.getByText("Weighted Penalty")).toBeVisible();
+
+  const resetBtn = flightSection.getByRole("button", { name: /Reset to Recommended Window/i });
+  await expect(resetBtn).toBeVisible();
+
+  // 10. Click Reset button to return to optimal academic window
+  await resetBtn.click();
+  await expect(outboundInput).toHaveValue(initialOutbound);
+  await expect(resetBtn).not.toBeVisible();
+  await expect(
+    flightSection.getByRole("heading", { name: /Modified Dates Academic Impact Comparison/i })
+  ).not.toBeVisible();
+
+  // 11. Test airport switching (e.g. switch origin to BLR)
+  await flightSection.getByRole("button", { name: /BLR/i }).click();
+  const originInput = flightSection.getByLabel("Departure airport code");
+  await expect(originInput).toHaveValue("BLR");
+
+  // 12. Test Skyscanner popup trigger
+  const searchBtn = flightSection.getByRole("button", { name: /Search Flights on Skyscanner/i });
+  await expect(searchBtn).toBeVisible();
+
+  const popupPromise = page.waitForEvent("popup");
+  await searchBtn.click();
+  const popup = await popupPromise;
+  const popupUrl = popup.url();
+  expect(popupUrl.toLowerCase()).toContain("skyscanner");
+  if (popupUrl.includes("captcha") && new URL(popupUrl).searchParams.has("url")) {
+    const targetPath = Buffer.from(new URL(popupUrl).searchParams.get("url")!, "base64").toString("utf-8");
+    expect(targetPath.toLowerCase()).toContain("/transport/flights/blr/del/");
+  } else {
+    expect(popupUrl.toLowerCase()).toContain("blr");
+  }
+  await popup.close();
 });

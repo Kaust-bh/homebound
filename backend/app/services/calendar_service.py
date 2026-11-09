@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -101,24 +102,27 @@ def publish_central_calendar(
 
 
 def verify_admin_authorization(auth_header: Optional[str] = None, token_header: Optional[str] = None) -> bool:
-    """Check administrative authorization via token or secret."""
+    """Check administrative authorization via token or secret using constant-time comparison."""
     admin_token = os.getenv("HOMEBOUND_ADMIN_TOKEN", "")
     service_role_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-    valid_tokens = {t for t in (admin_token, service_role_key) if t}
+    valid_tokens = [t for t in (admin_token, service_role_key) if t]
 
     if not valid_tokens:
         # In development/test mode without explicit admin token, permit a standard fallback token
         if os.getenv("HOMEBOUND_ENV", "development").lower() in ("development", "test"):
-            valid_tokens.add("dev-admin-secret")
+            valid_tokens.append("dev-admin-secret")
         else:
             return False
 
-    if token_header and token_header.strip() in valid_tokens:
+    def _matches_any(candidate: str) -> bool:
+        return any(secrets.compare_digest(candidate, valid) for valid in valid_tokens)
+
+    if token_header and _matches_any(token_header.strip()):
         return True
 
     if auth_header and auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
-        if token in valid_tokens:
+        if _matches_any(token):
             return True
 
     return False

@@ -7,9 +7,11 @@ from app.api.schemas import (
     CentralCalendarCreateRequest,
     CentralCalendarEventResponse,
     CentralCalendarResponse,
+    InstitutionCalendarStatusResponse,
 )
 from app.db.models import CentralCalendarEvent
 from app.db.session import get_db
+from app.domain.institutions import INSTITUTION_REGISTRY, get_institution
 from app.services.calendar_service import (
     get_active_central_calendar,
     list_central_calendar_versions,
@@ -36,6 +38,56 @@ def _map_event_response(event: CentralCalendarEvent) -> CentralCalendarEventResp
         notes=event.notes,
         source=event.source,
         is_tentative=event.is_tentative,
+    )
+
+
+@router.get("/institutions", response_model=list[InstitutionCalendarStatusResponse])
+def list_institutions_calendar_status_route(
+    db: Session = Depends(get_db),
+) -> list[InstitutionCalendarStatusResponse]:
+    """List all institutions and their academic calendar verification status."""
+    results: list[InstitutionCalendarStatusResponse] = []
+    for inst_id, meta in INSTITUTION_REGISTRY.items():
+        calendar = get_active_central_calendar(db, inst_id)
+        is_verified = meta.calendar_status.value == "verified" and calendar is not None
+        event_count = len(calendar.events) if calendar else 0
+        results.append(
+            InstitutionCalendarStatusResponse(
+                institution_id=meta.id.value,
+                name=meta.name,
+                campus=meta.campus,
+                calendar_status=meta.calendar_status.value,
+                message=meta.calendar_message,
+                is_verified=is_verified,
+                event_count=event_count,
+            )
+        )
+    return results
+
+
+@router.get("/{institution}/status", response_model=InstitutionCalendarStatusResponse)
+def get_institution_calendar_status_route(
+    institution: str,
+    db: Session = Depends(get_db),
+) -> InstitutionCalendarStatusResponse:
+    """Get calendar verification status for a specific institution."""
+    meta = get_institution(institution)
+    if not meta:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Institution '{institution}' not found in registry.",
+        )
+    calendar = get_active_central_calendar(db, meta.id.value)
+    is_verified = meta.calendar_status.value == "verified" and calendar is not None
+    event_count = len(calendar.events) if calendar else 0
+    return InstitutionCalendarStatusResponse(
+        institution_id=meta.id.value,
+        name=meta.name,
+        campus=meta.campus,
+        calendar_status=meta.calendar_status.value,
+        message=meta.calendar_message,
+        is_verified=is_verified,
+        event_count=event_count,
     )
 
 

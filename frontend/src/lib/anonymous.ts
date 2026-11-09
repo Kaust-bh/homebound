@@ -62,6 +62,16 @@ export interface AnonymousOptimizationResult {
   recommendations: AnonymousRecommendation[];
 }
 
+export interface CalendarStatusResponse {
+  institution_id: string;
+  name: string;
+  campus: string;
+  calendar_status: "verified" | "pending_verification";
+  message: string;
+  is_verified: boolean;
+  event_count: number;
+}
+
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
 
 async function parseResponseJson<T>(response: Response, defaultError: string): Promise<T> {
@@ -97,25 +107,38 @@ async function parseResponseJson<T>(response: Response, defaultError: string): P
   return payload as T;
 }
 
-export async function fetchCurrentCalendar(): Promise<CentralCalendar> {
-  const response = await fetch(`${apiBase}/api/academic-calendar/current`, {
+export async function fetchCurrentCalendar(institutionId: string = "mit_manipal"): Promise<CentralCalendar> {
+  const response = await fetch(`${apiBase}/api/academic-calendar/current?institution=${encodeURIComponent(institutionId)}`, {
     headers: { Accept: "application/json" },
   });
-  return parseResponseJson<CentralCalendar>(response, "No verified academic calendar is currently available.");
+  return parseResponseJson<CentralCalendar>(response, `No verified academic calendar is currently available for ${institutionId}.`);
 }
 
-export async function extractTimetableStateless(file: File): Promise<{
+export async function fetchCalendarStatus(institutionId: string): Promise<CalendarStatusResponse> {
+  const response = await fetch(`${apiBase}/api/academic-calendar/${encodeURIComponent(institutionId)}/status`, {
+    headers: { Accept: "application/json" },
+  });
+  return parseResponseJson<CalendarStatusResponse>(response, `Could not retrieve status for institution ${institutionId}.`);
+}
+
+export async function extractTimetableStateless(
+  file: File,
+  institutionId: string = "mit_manipal"
+): Promise<{
+  institution_id?: string;
   sessions: SessionDraft[];
   warnings: Array<{ code: string; message: string }>;
 }> {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("institution", institutionId);
 
-  const response = await fetch(`${apiBase}/api/timetable/extract`, {
+  const response = await fetch(`${apiBase}/api/timetable/extract?institution=${encodeURIComponent(institutionId)}`, {
     method: "POST",
     body: formData,
   });
   return parseResponseJson<{
+    institution_id?: string;
     sessions: SessionDraft[];
     warnings: Array<{ code: string; message: string }>;
   }>(response, "Could not parse timetable.");
@@ -124,6 +147,7 @@ export async function extractTimetableStateless(file: File): Promise<{
 export async function optimizeAnonymous(
   sessions: SessionDraft[],
   preferences: TripPreferencesInput,
+  institutionId: string = "mit_manipal",
 ): Promise<AnonymousOptimizationResult> {
   // Convert verified SessionDrafts to domain format expected by backend
   const payloadSessions = sessions.map((s) => ({
@@ -142,12 +166,16 @@ export async function optimizeAnonymous(
     subgroup: s.subgroup?.trim() || null,
     lab_batch: s.lab_batch || null,
     original_subgroup: s.original_subgroup?.trim() || null,
+    raw_slot: s.raw_slot || null,
+    course_type: s.course_type || null,
+    institution_id: s.institution_id || institutionId,
   }));
 
   const response = await fetch(`${apiBase}/api/optimize/anonymous`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      institution: institutionId,
       sessions: payloadSessions,
       preferences: {
         duration_days: preferences.duration_days,
@@ -172,4 +200,58 @@ export async function optimizeAnonymous(
       rank: index + 1,
     })),
   } as AnonymousOptimizationResult;
+}
+
+export async function evaluateDatesAnonymous(
+  sessions: SessionDraft[],
+  departureDate: string,
+  returnDate: string,
+  preferences?: Partial<TripPreferencesInput>,
+  institutionId: string = "mit_manipal",
+): Promise<AnonymousRecommendation> {
+  const payloadSessions = sessions.map((s) => ({
+    id: s.id,
+    subject: s.subject?.trim() || "Untitled Class",
+    subject_code: s.subject_code?.trim() || null,
+    session_type: s.session_type || "lecture",
+    start_time: s.start_time?.length === 5 ? `${s.start_time}:00` : s.start_time,
+    end_time: s.end_time?.length === 5 ? `${s.end_time}:00` : s.end_time,
+    day: s.day || null,
+    date: s.date || null,
+    room: s.room?.trim() || null,
+    faculty: s.faculty?.trim() || null,
+    batch: s.batch?.trim() || null,
+    parent_section: s.parent_section?.trim() || null,
+    subgroup: s.subgroup?.trim() || null,
+    lab_batch: s.lab_batch || null,
+    original_subgroup: s.original_subgroup?.trim() || null,
+    raw_slot: s.raw_slot || null,
+    course_type: s.course_type || null,
+    institution_id: s.institution_id || institutionId,
+  }));
+
+  const response = await fetch(`${apiBase}/api/optimize/evaluate-dates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      institution: institutionId,
+      sessions: payloadSessions,
+      departure_date: departureDate,
+      return_date: returnDate,
+      student_subgroup: preferences?.student_subgroup || null,
+      student_section: preferences?.student_section || null,
+      student_lab_batch: preferences?.student_lab_batch || null,
+      block_on_exams: preferences?.block_on_exams ?? true,
+      overrides: [],
+    }),
+  });
+
+  const data = await parseResponseJson<AnonymousRecommendation>(
+    response,
+    "Could not evaluate academic impact for these dates."
+  );
+  return {
+    ...data,
+    rank: 0,
+  };
 }

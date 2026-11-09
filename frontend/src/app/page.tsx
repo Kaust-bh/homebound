@@ -1,10 +1,10 @@
 import { ArrowDownRight, ArrowRight, CalendarDays, CircleCheck, Clock3, Plane, ShieldCheck } from "lucide-react";
 import { AnonymousPlanner } from "@/components/AnonymousPlanner";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
 const steps = [
-  { number: "01", title: "Bring your schedule", detail: "Upload your weekly timetable. Homebound already knows MIT Manipal's academic calendar. You review every detail before it counts." },
+  { number: "01", title: "Bring your schedule", detail: "Upload your weekly timetable or VTOP registration. Homebound analyzes official academic calendars. You review every detail before it counts." },
   { number: "02", title: "Set your kind of trip", detail: "Choose how long you want to be away and the dates that work for you." },
   { number: "03", title: "See the trade-offs", detail: "Compare the best windows by classes, labs and assessments you would miss." },
 ];
@@ -12,36 +12,12 @@ const steps = [
 export default function HomePage() {
   return (
     <main className="min-h-screen bg-paper text-ink transition-colors duration-200 dark:bg-dark-bg dark:text-dark-ink">
-      <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-6 lg:px-10">
-        <a className="flex items-center gap-2.5 font-semibold tracking-tight" href="#top" aria-label="Homebound home">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest text-lime shadow-sm">
-            <Plane size={18} strokeWidth={2.2} />
-          </span>
-          <span className="text-lg font-bold">homebound</span>
-        </a>
-
-        <nav className="hidden items-center gap-9 text-sm text-ink/65 dark:text-dark-muted md:flex" aria-label="Main navigation">
-          <a className="transition hover:text-ink dark:hover:text-dark-ink" href="#planner">Find best dates</a>
-          <a className="transition hover:text-ink dark:hover:text-dark-ink" href="#how-it-works">How it works</a>
-          <a className="transition hover:text-ink dark:hover:text-dark-ink" href="#why-homebound">Why Homebound</a>
-          <a className="transition hover:text-ink dark:hover:text-dark-ink" href="/login">Sign in</a>
-        </nav>
-
-        <div className="flex items-center gap-3">
-          <ThemeToggle />
-          <a
-            href="#planner"
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1b3b2e]"
-          >
-            Find best dates <ArrowRight size={15} />
-          </a>
-        </div>
-      </header>
+      <SiteHeader />
 
       <section id="top" className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-16 pt-10 lg:grid-cols-[1.05fr_.95fr] lg:px-10 lg:pb-20 lg:pt-16">
         <div>
           <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-forest/15 bg-white/70 px-3.5 py-2 text-xs font-medium text-forest dark:border-forest/30 dark:bg-dark-surface/80 dark:text-lime">
-            <span className="h-1.5 w-1.5 rounded-full bg-forest dark:bg-lime" /> Anonymous-first travel planning for MIT Manipal
+            <span className="h-1.5 w-1.5 rounded-full bg-forest dark:bg-lime" /> Multi-institution academic travel planning
           </div>
           <h1 className="max-w-2xl text-6xl font-semibold leading-[.98] tracking-[-.06em] sm:text-7xl lg:text-[5.7rem]">
             Go home.<br /><span className="text-forest dark:text-lime">Miss less.</span>
@@ -57,7 +33,7 @@ export default function HomePage() {
             >
               Find my best dates <ArrowRight className="ml-2 inline" size={16} />
             </a>
-            <span className="text-sm text-ink/70 dark:text-dark-muted">Built for MIT Manipal students.</span>
+            <span className="text-sm text-ink/70 dark:text-dark-muted">MIT Manipal · VIT Vellore · VIT Chennai</span>
           </div>
           <div className="mt-14 flex items-center gap-3 text-xs font-medium text-ink/70 dark:text-dark-muted">
             <ShieldCheck size={16} className="text-forest dark:text-lime" /> Anonymous by design. Your schedule is never saved without your consent.

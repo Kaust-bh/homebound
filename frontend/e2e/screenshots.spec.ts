@@ -154,4 +154,89 @@ Discrete Mathematics,MA2101,Saturday,09:00,10:00,tutorial,AB5 301,Prof. Joshi,Se
   await page.waitForTimeout(300);
   await page.locator("#step-review-heading").scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SCREENSHOTS_DIR, "09_mobile_timetable_review.png") });
+
+  // -------------------------------------------------------------
+  // 10. PHASE 2 DEDICATED ROUTES (Desktop 1440x1050)
+  // -------------------------------------------------------------
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto("/timetable", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "10_dedicated_timetable_library.png") });
+
+  await page.goto("/planning", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "11_dedicated_planning_page.png") });
+
+  await page.goto("/settings", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "12_settings_and_backup.png") });
+
+  // -------------------------------------------------------------
+  // 11. PHASE 3 MULTI-INSTITUTION SWITCHING & NOTICES
+  // -------------------------------------------------------------
+  // Settings with all 3 institutions
+  await page.goto("/settings", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "13_institution_switcher_settings.png") });
+
+  // Switch to VIT Vellore
+  await page.locator('[data-institution-id="vit_vellore"]').getByRole("button", { name: "Select" }).click();
+  await page.waitForTimeout(300);
+
+  // Upload page with VIT selection
+  await page.goto("/upload", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "14_institution_vit_upload.png") });
+
+  // Planning page with pending verification banner
+  await page.goto("/planning", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "15_institution_vit_planning_pending.png") });
+
+  // Reset back to MIT Manipal
+  await page.goto("/settings", { waitUntil: "networkidle" });
+  const mitSelectBtn = page.locator('[data-institution-id="mit_manipal"]').getByRole("button", { name: "Select" });
+  if (await mitSelectBtn.isVisible()) {
+    await mitSelectBtn.click();
+    await page.waitForTimeout(300);
+  }
+
+  // -------------------------------------------------------------
+  // 12. PHASE 4 FLIGHT DISCOVERY & RECALCULATED IMPACT
+  // -------------------------------------------------------------
+  // Navigate to /planning with MIT Manipal
+  await page.goto("/planning", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+
+  // Find travel windows
+  await page.getByLabel("Earliest Departure").fill("2026-08-01");
+  await page.getByLabel("Latest Return").fill("2026-11-20");
+  const findFlightsBtn = page.getByRole("button", { name: /Find Travel Windows/i });
+  if (await findFlightsBtn.isVisible()) {
+    await findFlightsBtn.click();
+    await page.waitForSelector('section[aria-label="Flight Discovery"]', { timeout: 15000 });
+    await page.waitForTimeout(500);
+
+    const flightSection = page.getByRole("region", { name: "Flight Discovery" });
+    await flightSection.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+
+    // 16. Flight Discovery with recommended academic dates
+    await page.screenshot({ path: join(SCREENSHOTS_DIR, "16_flight_discovery_recommended.png") });
+
+    // Modify dates to trigger recalculation and delta badges
+    const outboundInput = flightSection.locator('input[type="date"]').first();
+    const currOutbound = await outboundInput.inputValue();
+    if (currOutbound) {
+      const [y, m, d] = currOutbound.split("-").map(Number);
+      const earlierDate = new Date(y, m - 1, Math.max(1, d - 2));
+      await outboundInput.fill(earlierDate.toISOString().slice(0, 10));
+      await page.waitForSelector("h3:has-text('Modified Dates Academic Impact Comparison')", { timeout: 6000 });
+      await page.waitForTimeout(500);
+
+      // 17. Flight Discovery with recalculated academic impact & deltas
+      await flightSection.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(SCREENSHOTS_DIR, "17_flight_discovery_modified_impact.png") });
+    }
+  }
 });

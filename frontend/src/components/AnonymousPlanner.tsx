@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Database,
   FileSpreadsheet,
   GraduationCap,
   Info,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
+import { DataManagementModal } from "@/components/DataManagementModal";
 import { TimetablePreview } from "@/components/TimetablePreview";
 import {
   AnonymousOptimizationResult,
@@ -31,6 +33,16 @@ import {
   fetchCurrentCalendar,
   optimizeAnonymous,
 } from "@/lib/anonymous";
+import {
+  getActiveTimetable,
+  getLatestOptimizationRun,
+  getPreferences,
+  isStorageAvailable,
+  replaceSessions,
+  saveExtractedTimetable,
+  saveOptimizationRun,
+  savePreferences,
+} from "@/lib/db";
 import { SessionDraft } from "@/lib/extraction";
 import {
   detectSemester,
@@ -82,10 +94,72 @@ export function AnonymousPlanner() {
   const [selectedRank, setSelectedRank] = useState<number | null>(1);
   const [compareRanks, setCompareRanks] = useState<number[]>([]);
 
+  // Local-First IndexedDB Persistence state (V3.0 Phase 1)
+  const [activeTimetableId, setActiveTimetableId] = useState<string | null>(null);
+  const [activeSemesterId, setActiveSemesterId] = useState<string | null>(null);
+  const [currentRevision, setCurrentRevision] = useState<number>(1);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [isDataModalOpen, setIsDataModalOpen] = useState(false);
+
   // Compute semester detection info based on calendar and timetable sessions
   const semesterInfo = useMemo(() => {
     return detectSemester(calendar, sessions);
   }, [calendar, sessions]);
+
+  // Restore saved timetable, preferences, and optimization runs from IndexedDB on mount
+  async function loadSavedDataFromDb() {
+    try {
+      const isAvail = await isStorageAvailable();
+      if (!isAvail) return;
+
+      const saved = await getActiveTimetable();
+      if (saved && saved.sessions.length > 0) {
+        setSessions(saved.sessions);
+        setActiveTimetableId(saved.timetable.id);
+        setActiveSemesterId(saved.timetable.semester_id);
+        setCurrentRevision(saved.timetable.revision);
+
+        if (saved.timetable.lab_batch === "1" || saved.timetable.lab_batch === "2") {
+          setStudentLabBatch(saved.timetable.lab_batch);
+        }
+        if (saved.timetable.section) {
+          setStudentSection(saved.timetable.section);
+        }
+        if (saved.timetable.subgroup) {
+          setStudentSubgroup(saved.timetable.subgroup);
+        }
+
+        // Restore saved preferences
+        const savedPrefs = await getPreferences(saved.timetable.semester_id);
+        if (savedPrefs) {
+          if (savedPrefs.duration_days) setDuration(savedPrefs.duration_days);
+          if (savedPrefs.earliest_departure) setEarliest(savedPrefs.earliest_departure);
+          if (savedPrefs.latest_return) setLatest(savedPrefs.latest_return);
+          if (savedPrefs.excluded_dates) setExcluded(savedPrefs.excluded_dates);
+          if (typeof savedPrefs.block_on_exams === "boolean") setBlockOnExams(savedPrefs.block_on_exams);
+        }
+
+        // Restore saved optimization run
+        const latestRun = await getLatestOptimizationRun(saved.timetable.semester_id);
+        if (latestRun && latestRun.recommendations?.length > 0) {
+          setResult({
+            calendar_id: latestRun.semester_id,
+            calendar_name: "MIT Manipal Academic Calendar",
+            calendar_version: 1,
+            start_date: latestRun.earliest_departure,
+            end_date: latestRun.latest_return,
+            windows_evaluated: latestRun.windows_evaluated,
+            windows_rejected: latestRun.windows_rejected,
+            recommendations: latestRun.recommendations,
+          });
+          setSelectedRank(latestRun.selected_rank || 1);
+        }
+        setSaveStatus("saved");
+      }
+    } catch (err) {
+      console.warn("Could not restore data from IndexedDB:", err);
+    }
+  }
 
   function loadCalendar() {
     setCalendarLoading(true);
@@ -106,9 +180,10 @@ export function AnonymousPlanner() {
       .finally(() => setCalendarLoading(false));
   }
 
-  // Load MIT Manipal Academic Calendar on mount
+  // Load MIT Manipal Academic Calendar and restore saved IndexedDB schedule on mount
   useEffect(() => {
     loadCalendar();
+    loadSavedDataFromDb();
   }, []);
 
   // When user switches semester toggle, update dates to match that semester's boundaries
@@ -154,18 +229,40 @@ export function AnonymousPlanner() {
         const detectedSubgroups = Array.from(
           new Set(data.sessions.map((s) => s.subgroup).filter(Boolean)),
         );
+        let finalSubgroup = studentSubgroup;
         if (detectedSubgroups.length > 0 && studentSubgroup === "all") {
-          // If all sessions have the same subgroup, select it by default
           if (detectedSubgroups.length === 1) {
-            setStudentSubgroup(detectedSubgroups[0]!);
+            finalSubgroup = detectedSubgroups[0]!;
+            setStudentSubgroup(finalSubgroup);
           }
         }
 
         const detectedSections = Array.from(
           new Set(data.sessions.map((s) => s.parent_section).filter(Boolean)),
         );
+        let finalSection = studentSection;
         if (detectedSections.length > 0 && !studentSection) {
-          setStudentSection(detectedSections[0]!);
+          finalSection = detectedSections[0]!;
+          setStudentSection(finalSection);
+        }
+
+        // Automatically persist extracted timetable to IndexedDB (V3.0 Phase 1)
+        try {
+          setSaveStatus("saving");
+          const saved = await saveExtractedTimetable({
+            institutionId: "mit_manipal",
+            sessions: data.sessions,
+            labBatch: studentLabBatch !== "all" ? studentLabBatch : null,
+            section: finalSection || null,
+            subgroup: finalSubgroup !== "all" ? finalSubgroup : null,
+          });
+          setActiveTimetableId(saved.timetable.id);
+          setActiveSemesterId(saved.timetable.semester_id);
+          setCurrentRevision(saved.timetable.revision);
+          setSaveStatus("saved");
+        } catch (saveErr) {
+          console.warn("Could not save timetable to IndexedDB:", saveErr);
+          setSaveStatus("error");
         }
 
         setStep(2); // Move to review step
@@ -184,6 +281,40 @@ export function AnonymousPlanner() {
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     handleFile(event.dataTransfer.files?.[0]);
+  }
+
+  // Handle session updates with automatic IndexedDB persistence & revision tracking
+  async function handleSessionsChange(updatedSessions: SessionDraft[]) {
+    setSessions(updatedSessions);
+    if (!activeTimetableId) {
+      try {
+        setSaveStatus("saving");
+        const saved = await saveExtractedTimetable({
+          institutionId: "mit_manipal",
+          sessions: updatedSessions,
+          labBatch: studentLabBatch !== "all" ? studentLabBatch : null,
+          section: studentSection || null,
+          subgroup: studentSubgroup !== "all" ? studentSubgroup : null,
+        });
+        setActiveTimetableId(saved.timetable.id);
+        setActiveSemesterId(saved.timetable.semester_id);
+        setCurrentRevision(saved.timetable.revision);
+        setSaveStatus("saved");
+      } catch {
+        setSaveStatus("error");
+      }
+      return;
+    }
+
+    setSaveStatus("saving");
+    try {
+      const updated = await replaceSessions(activeTimetableId, updatedSessions, currentRevision);
+      setCurrentRevision(updated.timetable.revision);
+      setSaveStatus("saved");
+    } catch (err) {
+      console.error("Failed to persist session updates:", err);
+      setSaveStatus("error");
+    }
   }
 
   // Trip preferences submission & optimization
@@ -225,6 +356,38 @@ export function AnonymousPlanner() {
       setResult(optResult);
       setSelectedRank(optResult.recommendations[0]?.rank ?? null);
       setStep(4); // Move to results step
+
+      // Automatically persist preferences and optimization run to IndexedDB (V3.0 Phase 1)
+      if (activeSemesterId && activeTimetableId) {
+        try {
+          await savePreferences({
+            semester_id: activeSemesterId,
+            institution_id: "mit_manipal",
+            duration_days: duration,
+            earliest_departure: earliest,
+            latest_return: latest,
+            excluded_dates: excluded,
+            block_on_exams: blockOnExams,
+            student_lab_batch: studentLabBatch !== "all" ? studentLabBatch : null,
+            student_section: studentSection || null,
+            student_subgroup: studentSubgroup !== "all" ? studentSubgroup : null,
+          });
+          await saveOptimizationRun({
+            semester_id: activeSemesterId,
+            timetable_id: activeTimetableId,
+            institution_id: "mit_manipal",
+            duration_days: duration,
+            earliest_departure: earliest,
+            latest_return: latest,
+            windows_evaluated: optResult.windows_evaluated,
+            windows_rejected: optResult.windows_rejected,
+            recommendations: optResult.recommendations,
+            selected_rank: optResult.recommendations[0]?.rank ?? null,
+          });
+        } catch (saveOptErr) {
+          console.warn("Could not persist optimization run to IndexedDB:", saveOptErr);
+        }
+      }
     } catch (err) {
       setOptimizeError(err instanceof Error ? err.message : "Could not find travel windows.");
     } finally {
@@ -267,6 +430,32 @@ export function AnonymousPlanner() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Save Status Badge (V3.0 Phase 1) */}
+            {saveStatus === "saving" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3 py-1 text-xs font-medium text-ink/70 dark:bg-dark-subtle dark:text-dark-muted">
+                <LoaderCircle size={12} className="animate-spin text-forest dark:text-lime" /> Saving…
+              </span>
+            )}
+            {saveStatus === "saved" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-forest/10 px-3 py-1 text-xs font-semibold text-forest dark:bg-lime/20 dark:text-lime">
+                <Check size={12} strokeWidth={2.5} /> Saved on device
+              </span>
+            )}
+            {saveStatus === "error" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-700 dark:bg-rose-500/20 dark:text-rose-200">
+                <AlertCircle size={12} /> Local save error
+              </span>
+            )}
+
+            {/* Manage Local Data Modal Trigger */}
+            <button
+              type="button"
+              onClick={() => setIsDataModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-white px-3 py-1 text-xs font-semibold text-ink transition hover:border-forest hover:text-forest dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink dark:hover:border-lime dark:hover:text-lime"
+            >
+              <Database size={13} /> Data &amp; Backup
+            </button>
+
             {calendar && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef5de] px-3 py-1 text-xs font-semibold text-forest dark:bg-forest/50 dark:text-lime">
                 <CheckCircle2 size={13} /> Active &amp; Verified (v{calendar.version_number})
@@ -439,6 +628,28 @@ export function AnonymousPlanner() {
 
             {step === 1 && (
               <div className="mt-6 space-y-5">
+                {/* Resume Saved Schedule Banner (V3.0 Phase 1) */}
+                {sessions.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-forest/20 bg-forest/5 p-4 text-xs dark:border-lime/20 dark:bg-lime/5">
+                    <div className="flex items-center gap-2.5">
+                      <CheckCircle2 size={18} className="text-forest dark:text-lime" />
+                      <div>
+                        <strong className="text-forest dark:text-lime">Saved Schedule Available</strong>
+                        <p className="mt-0.5 text-ink/75 dark:text-dark-muted">
+                          You have {sessions.length} class sessions saved on this device for MIT Manipal.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(result ? 4 : 2)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-forest px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-[#1b3b2e] dark:bg-lime dark:text-forest dark:hover:bg-[#d4eca4]"
+                    >
+                      {result ? "View Saved Results" : "Open Weekly Grid"} <ArrowRight size={13} />
+                    </button>
+                  </div>
+                )}
+
                 {/* Optional Lab Batch Selector Before Upload */}
                 <div
                   aria-label="Pre-upload lab batch selection"
@@ -596,14 +807,62 @@ export function AnonymousPlanner() {
               {step === 2 && (
                 <TimetablePreview
                   sessions={sessions}
-                  onSessionsChange={setSessions}
+                  onSessionsChange={handleSessionsChange}
                   onConfirm={() => setStep(3)}
                   studentLabBatch={studentLabBatch}
-                  onLabBatchChange={setStudentLabBatch}
+                  onLabBatchChange={(batch) => {
+                    setStudentLabBatch(batch);
+                    if (activeSemesterId) {
+                      savePreferences({
+                        semester_id: activeSemesterId,
+                        institution_id: "mit_manipal",
+                        duration_days: duration,
+                        earliest_departure: earliest,
+                        latest_return: latest,
+                        excluded_dates: excluded,
+                        block_on_exams: blockOnExams,
+                        student_lab_batch: batch !== "all" ? batch : null,
+                        student_section: studentSection || null,
+                        student_subgroup: studentSubgroup !== "all" ? studentSubgroup : null,
+                      }).catch(() => {});
+                    }
+                  }}
                   studentSubgroup={studentSubgroup}
-                  onSubgroupChange={setStudentSubgroup}
+                  onSubgroupChange={(subgroup) => {
+                    setStudentSubgroup(subgroup);
+                    if (activeSemesterId) {
+                      savePreferences({
+                        semester_id: activeSemesterId,
+                        institution_id: "mit_manipal",
+                        duration_days: duration,
+                        earliest_departure: earliest,
+                        latest_return: latest,
+                        excluded_dates: excluded,
+                        block_on_exams: blockOnExams,
+                        student_lab_batch: studentLabBatch !== "all" ? studentLabBatch : null,
+                        student_section: studentSection || null,
+                        student_subgroup: subgroup !== "all" ? subgroup : null,
+                      }).catch(() => {});
+                    }
+                  }}
                   studentSection={studentSection}
-                  onSectionChange={setStudentSection}
+                  onSectionChange={(section) => {
+                    setStudentSection(section);
+                    if (activeSemesterId) {
+                      savePreferences({
+                        semester_id: activeSemesterId,
+                        institution_id: "mit_manipal",
+                        duration_days: duration,
+                        earliest_departure: earliest,
+                        latest_return: latest,
+                        excluded_dates: excluded,
+                        block_on_exams: blockOnExams,
+                        student_lab_batch: studentLabBatch !== "all" ? studentLabBatch : null,
+                        student_section: section || null,
+                        student_subgroup: studentSubgroup !== "all" ? studentSubgroup : null,
+                      }).catch(() => {});
+                    }
+                  }}
                 />
               )}
             </section>
@@ -1106,6 +1365,24 @@ export function AnonymousPlanner() {
           )}
         </div>
       )}
+
+      {/* Local-First Data Management Modal (V3.0 Phase 1) */}
+      <DataManagementModal
+        isOpen={isDataModalOpen}
+        onClose={() => setIsDataModalOpen(false)}
+        onDataChanged={async () => {
+          await loadSavedDataFromDb();
+          const active = await getActiveTimetable();
+          if (!active || !active.sessions.length) {
+            setSessions([]);
+            setActiveTimetableId(null);
+            setActiveSemesterId(null);
+            setStep(1);
+            setResult(null);
+            setSaveStatus("idle");
+          }
+        }}
+      />
     </div>
   );
 }

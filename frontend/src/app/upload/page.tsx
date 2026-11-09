@@ -1,38 +1,35 @@
 "use client";
 
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, FileSpreadsheet, LoaderCircle, UploadCloud, Users } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Building, CheckCircle2, FileSpreadsheet, LoaderCircle, UploadCloud, Users } from "lucide-react";
 import Link from "next/link";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
-import { ExtractionRecord } from "@/lib/extraction";
-import { supabase } from "@/lib/supabase";
-
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+import { extractTimetableStateless } from "@/lib/anonymous";
+import { getActiveInstitution, InstitutionRecord, saveExtractedTimetable } from "@/lib/db";
 
 export default function UploadPage() {
+  const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [selectedBatch, setSelectedBatch] = useState<"1" | "2" | "skip">("skip");
+  const [activeInstitution, setActiveInstitution] = useState<InstitutionRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const [semesterId, setSemesterId] = useState("");
-  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const currentSemesterId = query.get("semester_id") ?? "";
-    setSemesterId(currentSemesterId);
-    supabase.auth.getSession().then(({ data }) => {
-      setAuthReady(true);
-      if (!data.session) {
-        if (currentSemesterId) window.location.assign("/login");
-        else window.location.assign("/#planner");
-      } else if (!currentSemesterId) {
-        window.location.assign("/dashboard");
+    async function loadInst() {
+      try {
+        const inst = await getActiveInstitution();
+        setActiveInstitution(inst);
+      } catch {
+        // Fallback
       }
-    });
+    }
+    loadInst();
   }, []);
 
   function acceptFile(nextFile?: File) {
@@ -60,54 +57,72 @@ export default function UploadPage() {
     acceptFile(event.dataTransfer.files?.[0]);
   }
 
-  async function upload() {
+  async function handleUpload() {
     if (!file) return;
     setBusy(true);
     setError("");
-    const form = new FormData();
-    form.append("file", file);
-    form.append("semester_id", semesterId);
+
     try {
-      const { data } = await supabase.auth.getSession();
-      const response = await fetch(`${apiBase}/api/upload/timetable`, {
-        method: "POST",
-        body: form,
-        headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+      const instId = activeInstitution?.id || "mit_manipal";
+      const extracted = await extractTimetableStateless(file, instId);
+      if (!extracted.sessions || extracted.sessions.length === 0) {
+        throw new Error("No classes could be found in this document. Please ensure your timetable has class days and times or standard slot codes.");
+      }
+
+      // Persist to local IndexedDB
+      const batchChoice = selectedBatch === "skip" ? null : selectedBatch;
+      await saveExtractedTimetable({
+        institutionId: instId,
+        name: file.name.replace(/\.[^/.]+$/, ""),
+        labBatch: batchChoice,
+        sessions: extracted.sessions,
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.detail ?? "The document could not be processed.");
-      const batchQuery = selectedBatch !== "skip" ? `?batch=${selectedBatch}` : "";
-      window.location.assign(`/extraction/${(body as ExtractionRecord).id}${batchQuery}`);
+
+      setSuccess(true);
+      setTimeout(() => {
+        router.push("/timetable");
+      }, 700);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The API could not be reached. Check that Homebound is running.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not read this timetable. Please check the file format or try another document."
+      );
     } finally {
       setBusy(false);
     }
   }
 
+  const isFFCS = activeInstitution?.academic_system === "ffcs_slots";
+
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink transition-colors dark:bg-dark-bg dark:text-dark-ink">
-      <header className="mx-auto flex w-full max-w-4xl items-center justify-between px-6 py-6 sm:px-8">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-sm font-medium text-ink/75 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
-        >
-          <ArrowLeft size={16} /> Homebound
-        </Link>
-        <ThemeToggle />
-      </header>
+      <SiteHeader />
 
-      <main className="flex-1 px-5 py-6 sm:px-8">
+      <main className="flex-1 px-5 py-8 sm:px-8">
         <div className="mx-auto max-w-3xl">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[.16em] text-forest dark:text-lime">
-              Start with your schedule
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-[.16em] text-forest dark:text-lime">
+                Local-First · No Account Needed
+              </span>
+              {activeInstitution && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-forest/20 bg-forest/5 px-2.5 py-0.5 text-[11px] font-medium text-forest dark:border-lime/20 dark:bg-lime/10 dark:text-lime">
+                  <Building size={12} />
+                  <span>{activeInstitution.name}</span>
+                </span>
+              )}
+            </div>
+
             <h1 className="mt-3 text-4xl font-semibold tracking-[-.045em] sm:text-5xl">
               Upload your weekly timetable.
             </h1>
             <p className="mt-4 max-w-xl text-sm leading-7 text-ink/75 dark:text-dark-muted">
-              Homebound already knows MIT Manipal&apos;s academic calendar. Just upload your class schedule, review the extracted sessions, and find the best time to go home.
+              {isFFCS ? (
+                <>Upload your VTOP course registration or class schedule (PDF, XLSX, or CSV). Homebound supports VIT slot patterns (e.g. A1, B1, TA1, L1+L2) and creates your visual weekly timetable.</>
+              ) : (
+                <>Upload your class schedule (PDF, XLSX, or CSV). Homebound automatically extracts your sessions onto your visual weekly timetable and calculates the best travel windows.</>
+              )}
             </p>
           </div>
 
@@ -130,7 +145,7 @@ export default function UploadPage() {
                   Which lab batch are you in?
                 </h2>
                 <p className="mt-1 text-xs leading-5 text-ink/70 dark:text-dark-muted">
-                  Know your lab batch? This helps us calculate missed classes more accurately. You can skip this and confirm later.
+                  Know your lab batch? This helps us calculate missed classes more accurately. You can change this anytime.
                 </p>
               </div>
 
@@ -206,7 +221,7 @@ export default function UploadPage() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{file.name}</span>
                   <span className="text-xs text-ink/70 dark:text-dark-muted">
-                    {(file.size / 1024).toFixed(0)} KB · ready to review
+                    {(file.size / 1024).toFixed(0)} KB · ready to extract
                   </span>
                 </span>
                 <button
@@ -228,14 +243,23 @@ export default function UploadPage() {
               </p>
             )}
 
+            {success && (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2 rounded-xl border border-forest/30 bg-forest/10 px-4 py-3 text-xs font-semibold text-forest dark:border-lime/30 dark:bg-lime/20 dark:text-lime"
+              >
+                <CheckCircle2 size={16} /> Saved locally! Opening your timetable review…
+              </div>
+            )}
+
             <div className="mt-5 flex flex-col-reverse gap-3 border-t border-ink/8 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-white/10">
               <p className="text-xs leading-5 text-ink/70 dark:text-dark-muted">
-                The original file is stored privately with this semester. Extracted data stays unverified until you confirm it.
+                Your file is processed in memory and saved to your device. No student account or registration required.
               </p>
               <button
-                disabled={!file || busy || !authReady || !semesterId}
-                onClick={upload}
-                className="inline-flex items-center justify-center rounded-full bg-forest px-5 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
+                disabled={!file || busy || success}
+                onClick={handleUpload}
+                className="inline-flex items-center justify-center rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
               >
                 {busy ? (
                   <>

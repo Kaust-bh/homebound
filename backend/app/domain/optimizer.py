@@ -153,24 +153,10 @@ def generate_occurrences(
     return sorted(occurrences, key=lambda item: (item[0], item[1].start_time, item[1].id))
 
 
-def optimize(request: OptimizationRequest) -> OptimizationResponse:
-    """Exhaustively enumerate inclusive travel intervals and rank eligible ones."""
-    semester = request.semester
-    prefs = request.preferences
-    first_start = max(prefs.earliest_departure, semester.start_date)
-    last_return = min(prefs.latest_return, semester.end_date)
-    occurrences = generate_occurrences(
-        semester,
-        request.overrides,
-        student_subgroup=prefs.student_subgroup,
-        student_section=prefs.student_section,
-        student_lab_batch=prefs.student_lab_batch,
-    )
-
-    # Filter candidate events that represent actual assessments or exam constraints
+def filter_candidate_events(events: Iterable[AcademicEvent]) -> list[AcademicEvent]:
+    """Filter semester events that represent actual assessments or exam constraints."""
     candidate_events: list[AcademicEvent] = []
-    for event in semester.events:
-        # Exclude holidays, timetable overrides, and festivals from candidate assessment events
+    for event in events:
         if event.event_type in (
             EventType.HOLIDAY,
             EventType.TIMETABLE_OVERRIDE,
@@ -190,6 +176,113 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
         ):
             continue
         candidate_events.append(event)
+    return candidate_events
+
+
+def evaluate_interval(
+    departure: date,
+    return_date: date,
+    occurrences: list[tuple[date, AcademicSession]],
+    candidate_events: list[AcademicEvent],
+    weights: dict[SessionType, float],
+    block_on_exams: bool = True,
+) -> Recommendation:
+    """Evaluate missed sessions, exam conflicts, and penalties for a specific date interval."""
+    interval_dates = set(_dates_between(departure, return_date))
+    duration_days = (return_date - departure).days + 1
+
+    missed = [
+        MissedSession(
+            date=day,
+            session_id=session.id,
+            subject=session.subject,
+            subject_code=session.subject_code,
+            session_type=session.session_type,
+            start_time=session.start_time,
+            end_time=session.end_time,
+            weight=weights.get(session.session_type, 0.0),
+        )
+        for day, session in occurrences
+        if day in interval_dates
+    ]
+    event_conflicts: list[str] = [
+        f"{item.subject} ({item.date.isoformat()})"
+        for item in missed
+        if item.session_type == SessionType.EXAMINATION and block_on_exams
+    ]
+    for event in candidate_events:
+        event_days = (
+            set(_dates_between(max(event.start_date, departure), min(event.end_date, return_date)))
+            if event.start_date <= return_date and event.end_date >= departure
+            else set()
+        )
+        if not event_days:
+            continue
+        # An event may link to its timetable occurrence so it is scored once.
+        if event.session_id and any(
+            item.session_id == event.session_id and item.date in event_days
+            for item in missed
+        ):
+            continue
+
+        is_exam = (
+            event.event_type in (EventType.EXAMINATION, EventType.EXAM_PERIOD)
+            or event.student_impact == StudentImpact.EXAM_CONSTRAINT
+        )
+        if is_exam and block_on_exams:
+            event_conflicts.append(event.title)
+            continue
+
+        session_type = _event_session_type(event.event_type)
+        event_day = min(event_days)
+        missed.append(
+            MissedSession(
+                date=event_day,
+                session_id=f"event:{event.id}",
+                subject=event.title,
+                session_type=session_type,
+                start_time=event.start_time or time.min,
+                end_time=event.end_time or time.max,
+                weight=weights.get(session_type, 0.0),
+            )
+        )
+
+    eligible = not event_conflicts
+    missed.sort(key=lambda item: (item.date, item.start_time, item.session_id))
+    counts = _counts(missed)
+    score = sum(item.weight for item in missed)
+    explanation = _explanation(missed, score, event_conflicts)
+    return Recommendation(
+        departure_date=departure,
+        return_date=return_date,
+        duration_days=duration_days,
+        missed_sessions=missed,
+        missed_lectures=counts[SessionType.LECTURE],
+        missed_tutorials=counts[SessionType.TUTORIAL],
+        missed_practicals=counts[SessionType.PRACTICAL],
+        missed_assessments=counts[SessionType.QUIZ] + counts[SessionType.ASSIGNMENT] + counts[SessionType.EXAMINATION],
+        weighted_penalty=score,
+        hard_constraint_conflicts=event_conflicts,
+        eligible=eligible,
+        explanation=explanation,
+    )
+
+
+def optimize(request: OptimizationRequest) -> OptimizationResponse:
+    """Exhaustively enumerate inclusive travel intervals and rank eligible ones."""
+    semester = request.semester
+    prefs = request.preferences
+    first_start = max(prefs.earliest_departure, semester.start_date)
+    last_return = min(prefs.latest_return, semester.end_date)
+    occurrences = generate_occurrences(
+        semester,
+        request.overrides,
+        student_subgroup=prefs.student_subgroup,
+        student_section=prefs.student_section,
+        student_lab_batch=prefs.student_lab_batch,
+    )
+
+    candidate_events = filter_candidate_events(semester.events)
 
     ranked: list[Recommendation] = []
     evaluated = rejected = 0
@@ -205,71 +298,17 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
             continue
         evaluated += 1
 
-        missed = [
-            _missed_session(day, session, request)
-            for day, session in occurrences
-            if day in interval_dates
-        ]
-        event_conflicts: list[str] = [
-            f"{item.subject} ({item.date.isoformat()})"
-            for item in missed
-            if item.session_type == SessionType.EXAMINATION and prefs.block_on_exams
-        ]
-        for event in candidate_events:
-            event_days = set(_dates_between(
-                max(event.start_date, departure), min(event.end_date, return_date)
-            )) if event.start_date <= return_date and event.end_date >= departure else set()
-            if not event_days:
-                continue
-            # An event may link to its timetable occurrence so it is scored once.
-            if event.session_id and any(
-                item.session_id == event.session_id and item.date in event_days
-                for item in missed
-            ):
-                continue
-
-            is_exam = (
-                event.event_type in (EventType.EXAMINATION, EventType.EXAM_PERIOD)
-                or event.student_impact == StudentImpact.EXAM_CONSTRAINT
-            )
-            if is_exam and prefs.block_on_exams:
-                event_conflicts.append(event.title)
-                continue
-
-            session_type = _event_session_type(event.event_type)
-            # One event record represents one assessment, even when it spans multiple days.
-            event_day = min(event_days)
-            missed.append(MissedSession(
-                date=event_day,
-                session_id=f"event:{event.id}",
-                subject=event.title,
-                session_type=session_type,
-                start_time=event.start_time or time.min,
-                end_time=event.end_time or time.max,
-                weight=request.weights.get(session_type, 0.0),
-            ))
-
-        eligible = not event_conflicts
-        if not eligible:
-            rejected += 1
-        missed.sort(key=lambda item: (item.date, item.start_time, item.session_id))
-        counts = _counts(missed)
-        score = sum(item.weight for item in missed)
-        explanation = _explanation(missed, score, event_conflicts)
-        ranked.append(Recommendation(
-            departure_date=departure,
+        rec = evaluate_interval(
+            departure=departure,
             return_date=return_date,
-            duration_days=prefs.duration_days,
-            missed_sessions=missed,
-            missed_lectures=counts[SessionType.LECTURE],
-            missed_tutorials=counts[SessionType.TUTORIAL],
-            missed_practicals=counts[SessionType.PRACTICAL],
-            missed_assessments=counts[SessionType.QUIZ] + counts[SessionType.ASSIGNMENT] + counts[SessionType.EXAMINATION],
-            weighted_penalty=score,
-            hard_constraint_conflicts=event_conflicts,
-            eligible=eligible,
-            explanation=explanation,
-        ))
+            occurrences=occurrences,
+            candidate_events=candidate_events,
+            weights=request.weights,
+            block_on_exams=prefs.block_on_exams,
+        )
+        if not rec.eligible:
+            rejected += 1
+        ranked.append(rec)
 
     eligible_windows = [window for window in ranked if window.eligible]
     eligible_windows.sort(key=lambda item: (

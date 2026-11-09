@@ -252,3 +252,20 @@ def test_missing_or_unpublished_calendar(client: TestClient) -> None:
     )
     assert opt_res.status_code == 404
     assert "Planning is unavailable" in opt_res.json()["detail"]
+
+
+def test_admin_auth_constant_time_verification(monkeypatch) -> None:
+    from app.services.calendar_service import verify_admin_authorization
+
+    monkeypatch.setenv("HOMEBOUND_ENV", "production")
+    monkeypatch.setenv("HOMEBOUND_ADMIN_TOKEN", "prod-secret-token-xyz")
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+
+    # Valid token via header
+    assert verify_admin_authorization(token_header="prod-secret-token-xyz") is True
+    # Valid token via Bearer auth
+    assert verify_admin_authorization(auth_header="Bearer prod-secret-token-xyz") is True
+    # Invalid token
+    assert verify_admin_authorization(token_header="wrong-token") is False
+    # Missing tokens
+    assert verify_admin_authorization() is False

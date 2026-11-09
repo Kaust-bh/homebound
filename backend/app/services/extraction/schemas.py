@@ -55,6 +55,9 @@ class SessionDraft(BaseModel):
     confidence: Optional[str] = "high"
     notes: Optional[str] = None
     source: Optional[SourceReference] = None
+    institution_id: Optional[str] = "mit_manipal"
+    raw_slot: Optional[str] = None
+    course_type: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
 
 

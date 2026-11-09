@@ -1,28 +1,33 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
     AnonymousOptimizationRequest,
     AnonymousOptimizationResponse,
+    DateEvaluationRequest,
 )
 from app.db.session import get_db
+from app.domain.institutions import CalendarVerificationStatus, get_institution
 from app.domain.models import (
     AcademicEvent,
+    DEFAULT_SESSION_WEIGHTS,
     EventType,
     OptimizationRequest,
+    Recommendation,
     Semester,
     StudentImpact,
     Weekday,
 )
-from app.domain.optimizer import optimize
+from app.domain.optimizer import evaluate_interval, filter_candidate_events, generate_occurrences, optimize
 from app.services.calendar_service import get_active_central_calendar
+from app.services.extraction.adapters import detect_institution_format, get_adapter
 from app.services.extraction.files import MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS, DocumentError, parse_document
 from app.services.extraction.schemas import ExtractionWarning, SessionDraft
-from app.services.extraction.timetable import extract_timetable
 
 router = APIRouter(prefix="/api", tags=["anonymous workflow"])
 
@@ -30,8 +35,10 @@ router = APIRouter(prefix="/api", tags=["anonymous workflow"])
 @router.post("/timetable/extract", status_code=status.HTTP_200_OK)
 async def extract_timetable_anonymous(
     file: UploadFile = File(...),
+    institution: Optional[str] = Query(None),
+    institution_form: Optional[str] = Form(None),
 ) -> dict:
-    """Parse a timetable document statelessly in-memory without saving or requiring an account."""
+    """Parse a timetable document statelessly in-memory using institution-specific adapters."""
     extension = PurePosixPath(file.filename or "").suffix.lower()
     if extension not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
@@ -54,38 +61,20 @@ async def extract_timetable_anonymous(
 
     try:
         parsed_doc = parse_document(file.filename or "timetable.csv", content)
-        sessions, warnings = extract_timetable(parsed_doc)
+        target_inst = institution_form or institution or detect_institution_format(parsed_doc)
+        adapter = get_adapter(target_inst)
+        sessions, warnings = adapter.extract(parsed_doc)
     except DocumentError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return {
+        "institution_id": adapter.institution_id,
         "sessions": [session.model_dump() for session in sessions],
         "warnings": [warning.model_dump() for warning in warnings],
     }
 
 
-@router.post("/optimize/anonymous", response_model=AnonymousOptimizationResponse, status_code=status.HTTP_200_OK)
-def optimize_anonymous_route(
-    payload: AnonymousOptimizationRequest,
-    db: Session = Depends(get_db),
-) -> AnonymousOptimizationResponse:
-    """Run travel window optimization against the official MIT Manipal academic calendar."""
-    calendar = get_active_central_calendar(db, "mit_manipal")
-    if not calendar:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Planning is unavailable because no verified academic calendar is currently published for MIT Manipal.",
-        )
-
-    # Validate trip preferences bounds against the active academic calendar
-    prefs = payload.preferences
-    if prefs.earliest_departure < calendar.start_date or prefs.latest_return > calendar.end_date:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Travel dates must fall within the academic calendar dates ({calendar.start_date} to {calendar.end_date}).",
-        )
-
-    # Convert central calendar events to domain AcademicEvent models
+def _map_central_calendar_events(calendar) -> list[AcademicEvent]:
     calendar_events: list[AcademicEvent] = []
     for ev in calendar.events:
         try:
@@ -124,6 +113,41 @@ def optimize_anonymous_route(
                 source=ev.source,
             )
         )
+    return calendar_events
+
+
+@router.post("/optimize/anonymous", response_model=AnonymousOptimizationResponse, status_code=status.HTTP_200_OK)
+def optimize_anonymous_route(
+    payload: AnonymousOptimizationRequest,
+    db: Session = Depends(get_db),
+) -> AnonymousOptimizationResponse:
+    """Run travel window optimization against the official institution academic calendar."""
+    target_institution = (payload.institution or "mit_manipal").lower().strip()
+    inst_meta = get_institution(target_institution)
+
+    if inst_meta and inst_meta.calendar_status != CalendarVerificationStatus.VERIFIED:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Academic calendar verification pending for {inst_meta.short_name}. Travel window optimization will be enabled once authoritative academic dates are verified.",
+        )
+
+    calendar = get_active_central_calendar(db, target_institution)
+    if not calendar:
+        display_name = inst_meta.short_name if inst_meta else target_institution
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Planning is unavailable because no verified academic calendar is currently published for {display_name}.",
+        )
+
+    # Validate trip preferences bounds against the active academic calendar
+    prefs = payload.preferences
+    if prefs.earliest_departure < calendar.start_date or prefs.latest_return > calendar.end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Travel dates must fall within the academic calendar dates ({calendar.start_date} to {calendar.end_date}).",
+        )
+
+    calendar_events = _map_central_calendar_events(calendar)
 
     semester_domain = Semester(
         id=calendar.id,
@@ -152,3 +176,66 @@ def optimize_anonymous_route(
         windows_rejected=opt_response.windows_rejected,
         recommendations=opt_response.recommendations,
     )
+
+
+@router.post("/optimize/evaluate-dates", response_model=Recommendation, status_code=status.HTTP_200_OK)
+def evaluate_dates_route(
+    payload: DateEvaluationRequest,
+    db: Session = Depends(get_db),
+) -> Recommendation:
+    """Evaluate academic impact for an arbitrary date interval against the institution academic calendar."""
+    target_institution = (payload.institution or "mit_manipal").lower().strip()
+    inst_meta = get_institution(target_institution)
+
+    if inst_meta and inst_meta.calendar_status != CalendarVerificationStatus.VERIFIED:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Academic calendar verification pending for {inst_meta.short_name}. Travel window academic impact can only be calculated once authoritative academic dates are verified.",
+        )
+
+    calendar = get_active_central_calendar(db, target_institution)
+    if not calendar:
+        display_name = inst_meta.short_name if inst_meta else target_institution
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Planning is unavailable because no verified academic calendar is currently published for {display_name}.",
+        )
+
+    # Validate dates fall within calendar bounds
+    if payload.departure_date < calendar.start_date or payload.return_date > calendar.end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Travel dates must fall within the academic calendar dates ({calendar.start_date} to {calendar.end_date}).",
+        )
+
+    calendar_events = _map_central_calendar_events(calendar)
+
+    semester_domain = Semester(
+        id=calendar.id,
+        name=calendar.name,
+        start_date=calendar.start_date,
+        end_date=calendar.end_date,
+        sessions=payload.sessions,
+        events=calendar_events,
+    )
+
+    occurrences = generate_occurrences(
+        semester_domain,
+        payload.overrides,
+        student_subgroup=payload.student_subgroup,
+        student_section=payload.student_section,
+        student_lab_batch=payload.student_lab_batch,
+    )
+
+    candidate_events = filter_candidate_events(calendar_events)
+
+    recommendation = evaluate_interval(
+        departure=payload.departure_date,
+        return_date=payload.return_date,
+        occurrences=occurrences,
+        candidate_events=candidate_events,
+        weights=dict(DEFAULT_SESSION_WEIGHTS),
+        block_on_exams=payload.block_on_exams,
+    )
+
+    return recommendation

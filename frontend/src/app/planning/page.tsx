@@ -1,0 +1,992 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  Calendar,
+  CalendarDays,
+  Check,
+  CircleAlert,
+  Clock3,
+  FileUp,
+  Info,
+  LoaderCircle,
+  Plus,
+  Sliders,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { SiteHeader } from "@/components/SiteHeader";
+import { SiteFooter } from "@/components/SiteFooter";
+import { FlightDiscovery } from "@/components/FlightDiscovery";
+import {
+  AnonymousOptimizationResult,
+  AnonymousRecommendation,
+  CentralCalendar,
+  fetchCurrentCalendar,
+  MissedSession,
+  optimizeAnonymous,
+} from "@/lib/anonymous";
+import {
+  enumerateDates,
+  formatIndianDate,
+  formatIndianDateRange,
+  TripPreferencesInput,
+  validateTripPreferences,
+} from "@/lib/planning";
+import {
+  getActiveInstitution,
+  getActiveSemester,
+  getActiveTimetable,
+  getPreferences,
+  InstitutionRecord,
+  listOptimizationHistory,
+  OptimizationHistoryRecord,
+  saveOptimizationRun,
+  savePreferences,
+  SemesterRecord,
+  SessionRecord,
+  TimetableRecord,
+} from "@/lib/db";
+
+export default function PlanningPage() {
+  const [activeInstitution, setActiveInstitution] = useState<InstitutionRecord | null>(null);
+  const [activeSemester, setActiveSemesterState] = useState<SemesterRecord | null>(null);
+  const [activeTimetable, setActiveTimetableState] = useState<TimetableRecord | null>(null);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [calendar, setCalendar] = useState<CentralCalendar | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Preference state
+  const [duration, setDuration] = useState(4);
+  const [earliest, setEarliest] = useState("2026-07-18");
+  const [latest, setLatest] = useState("2026-11-28");
+  const [blockOnExams, setBlockOnExams] = useState(true);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [excludedDraft, setExcludedDraft] = useState("");
+  const [studentLabBatch, setStudentLabBatch] = useState<"1" | "2" | "all">("all");
+
+  // Optimization state
+  const [optimizing, setOptimizing] = useState(false);
+  const [result, setResult] = useState<AnonymousOptimizationResult | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [compareRanks, setCompareRanks] = useState<number[]>([]);
+  const [savedRanks, setSavedRanks] = useState<number[]>([]);
+  const [history, setHistory] = useState<OptimizationHistoryRecord[]>([]);
+  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<string[]>([]);
+
+  useEffect(() => {
+    async function init() {
+      setLoading(true);
+      setError("");
+      try {
+        const inst = await getActiveInstitution();
+        setActiveInstitution(inst);
+
+        const sem = await getActiveSemester(inst.id);
+        setActiveSemesterState(sem);
+
+        let cal: CentralCalendar | null = null;
+        if (inst.calendar_status === "verified") {
+          cal = await fetchCurrentCalendar(inst.id).catch(() => null);
+          setCalendar(cal);
+        } else {
+          setCalendar(null);
+        }
+
+        const calStart = cal?.start_date || (inst.id === "mit_manipal" ? "2026-07-18" : "2026-07-20");
+        const calEnd = cal?.end_date || (inst.id === "mit_manipal" ? "2026-11-28" : "2026-12-05");
+        const semStart = sem?.start_date && sem.start_date >= calStart ? sem.start_date : calStart;
+        const semEnd = sem?.end_date || calEnd;
+        setEarliest(semStart);
+        setLatest(semEnd);
+
+        if (sem) {
+          const activeTt = await getActiveTimetable(sem.id);
+          if (activeTt) {
+            setActiveTimetableState(activeTt.timetable);
+            setSessions(activeTt.sessions);
+            if (activeTt.timetable.lab_batch === "1" || activeTt.timetable.lab_batch === "2") {
+              setStudentLabBatch(activeTt.timetable.lab_batch);
+            }
+          }
+
+          // Load saved preferences if any
+          const savedPrefs = await getPreferences(sem.id);
+          if (savedPrefs) {
+            if (savedPrefs.duration_days) setDuration(savedPrefs.duration_days);
+            if (savedPrefs.earliest_departure) setEarliest(savedPrefs.earliest_departure);
+            if (savedPrefs.latest_return) setLatest(savedPrefs.latest_return);
+            if (savedPrefs.excluded_dates) setExcluded(savedPrefs.excluded_dates);
+            if (savedPrefs.block_on_exams !== undefined) setBlockOnExams(savedPrefs.block_on_exams);
+          }
+
+          // Load optimization history
+          const runs = await listOptimizationHistory(sem.id);
+          setHistory(runs);
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Failed to initialize planning.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    init();
+  }, []);
+
+  function addExcludedDate() {
+    if (!excludedDraft || excluded.includes(excludedDraft)) return;
+    setExcluded((cur) => [...cur, excludedDraft].sort());
+    setExcludedDraft("");
+  }
+
+  function removeExcludedDate(date: string) {
+    setExcluded((cur) => cur.filter((d) => d !== date));
+  }
+
+  async function handleFindTravelWindows(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (sessions.length === 0) {
+      setError("Please add or upload your weekly timetable before generating travel windows.");
+      return;
+    }
+
+    const instId = activeInstitution?.id || "mit_manipal";
+    if (activeInstitution && activeInstitution.calendar_status !== "verified") {
+      setError(`Academic calendar verification pending for ${activeInstitution.short_name}. Travel window optimization will be enabled once authoritative academic dates are verified.`);
+      return;
+    }
+
+    const prefs: TripPreferencesInput = {
+      duration_days: duration,
+      earliest_departure: earliest,
+      latest_return: latest,
+      excluded_dates: excluded,
+      block_on_exams: blockOnExams,
+      student_lab_batch: studentLabBatch === "all" ? null : studentLabBatch,
+    };
+
+    const errors = validateTripPreferences(prefs);
+    const semStart = activeSemester?.start_date && activeSemester.start_date >= (calendar?.start_date || "2026-07-18")
+      ? activeSemester.start_date
+      : (calendar?.start_date || "2026-07-18");
+    const semEnd = activeSemester?.end_date || calendar?.end_date || "2026-11-28";
+    if (earliest < semStart || latest > semEnd) {
+      errors.push(`Select dates inside the academic calendar (${formatIndianDateRange(semStart, semEnd)}).`);
+    }
+
+    setFieldErrors(errors);
+    setError("");
+    if (errors.length > 0) return;
+
+    setOptimizing(true);
+    try {
+      // 1. Run anonymous optimization
+      const res = await optimizeAnonymous(sessions, prefs, instId);
+      setResult(res);
+      if (res.recommendations.length > 0) {
+        setSelectedId(res.recommendations[0].rank);
+      } else {
+        setSelectedId(null);
+      }
+
+      // 2. Persist preferences to local database
+      if (activeSemester) {
+        await savePreferences({
+          semester_id: activeSemester.id,
+          institution_id: activeSemester.institution_id,
+          duration_days: duration,
+          earliest_departure: earliest,
+          latest_return: latest,
+          excluded_dates: excluded,
+          block_on_exams: blockOnExams,
+          student_lab_batch: studentLabBatch === "all" ? null : studentLabBatch,
+        });
+
+        // 3. Persist run to optimization history
+        if (activeTimetable) {
+          const runRecord = await saveOptimizationRun({
+            semester_id: activeSemester.id,
+            timetable_id: activeTimetable.id,
+            institution_id: activeSemester.institution_id,
+            duration_days: duration,
+            earliest_departure: earliest,
+            latest_return: latest,
+            windows_evaluated: res.windows_evaluated,
+            windows_rejected: res.windows_rejected,
+            recommendations: res.recommendations,
+          });
+          setHistory((cur) => [runRecord, ...cur]);
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The optimization engine could not be reached.");
+    } finally {
+      setOptimizing(false);
+    }
+  }
+
+  const selectedRecommendation = useMemo(() => {
+    if (!result || selectedId === null) return null;
+    return result.recommendations.find((r) => r.rank === selectedId) || null;
+  }, [result, selectedId]);
+
+  const comparedRecommendations = useMemo(() => {
+    if (!result) return [];
+    return result.recommendations.filter((r) => compareRanks.includes(r.rank));
+  }, [result, compareRanks]);
+
+  function toggleCompare(rank: number) {
+    setCompareRanks((cur) =>
+      cur.includes(rank) ? cur.filter((r) => r !== rank) : [...cur, rank]
+    );
+  }
+
+  function toggleSave(rank: number) {
+    setSavedRanks((cur) =>
+      cur.includes(rank) ? cur.filter((r) => r !== rank) : [...cur, rank]
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-paper text-ink transition-colors dark:bg-dark-bg dark:text-dark-ink">
+      <SiteHeader />
+
+      <main className="flex-1 px-5 py-8 sm:px-8">
+        <div className="mx-auto max-w-6xl">
+          {/* Header */}
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ink/8 pb-6 dark:border-white/10">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[.16em] text-forest dark:text-lime">
+                Academic Travel Engine · {activeInstitution?.short_name || "MIT Manipal"}
+              </p>
+              <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink dark:text-dark-ink sm:text-4xl">
+                Travel Recommendations
+              </h1>
+              <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                {activeSemester?.name || "Odd Semester 2026-27"} ·{" "}
+                {activeTimetable ? `${activeTimetable.name} (${sessions.length} classes)` : "No active timetable"}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Link
+                href="/timetable"
+                className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-white px-4 py-2 text-xs font-semibold text-ink shadow-2xs transition hover:border-forest dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink dark:hover:border-lime"
+              >
+                <Calendar size={14} /> View Timetable Grid
+              </Link>
+            </div>
+          </div>
+
+          {activeInstitution?.calendar_status === "pending_verification" && (
+            <div
+              role="status"
+              className="mt-6 flex items-start gap-3 rounded-2xl border border-amber-300/40 bg-amber-500/10 p-5 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-200"
+            >
+              <Info className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" size={20} />
+              <div>
+                <h3 className="text-sm font-bold">Academic calendar verification pending</h3>
+                <p className="mt-1 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                  Academic calendar verification pending for {activeInstitution.name} ({activeInstitution.campus}). Timetable extraction and visual weekly timetable reviews are fully enabled. Travel window optimization will activate once authoritative academic dates are verified.
+                </p>
+                <div className="mt-3">
+                  <Link
+                    href="/settings"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-600/30 bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900 transition hover:bg-amber-200 dark:border-amber-400/30 dark:bg-amber-900/40 dark:text-amber-100"
+                  >
+                    Switch Institution in Settings &rarr;
+                  </Link>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-6 rounded-2xl border border-rose-300/40 bg-rose-500/10 p-4 text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-200"
+            >
+              {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="mt-16 flex items-center justify-center gap-3 text-sm text-ink/70 dark:text-dark-muted">
+              <LoaderCircle size={20} className="animate-spin text-forest dark:text-lime" /> Preparing travel planner…
+            </div>
+          ) : sessions.length === 0 ? (
+            /* Warning if no timetable sessions saved */
+            <div className="mt-10 rounded-3xl border border-dashed border-ink/20 bg-white p-8 text-center shadow-xs dark:border-white/15 dark:bg-dark-surface sm:p-14">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-amber-500/10 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                <CircleAlert size={28} />
+              </span>
+              <h2 className="mt-5 text-2xl font-bold tracking-tight text-ink dark:text-dark-ink">
+                No timetable found to optimize
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-sm text-ink/75 dark:text-dark-muted">
+                Homebound requires your weekly schedule to calculate missed lectures, labs, and tutorials.
+              </p>
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-4">
+                <Link
+                  href="/upload"
+                  className="inline-flex items-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
+                >
+                  <FileUp size={16} /> Upload your timetable
+                </Link>
+                <Link
+                  href="/timetable"
+                  className="inline-flex items-center gap-2 rounded-full border border-ink/15 bg-paper px-5 py-3 text-sm font-semibold text-ink transition hover:border-forest dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime"
+                >
+                  Try sample schedule in Timetable
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-8 space-y-8">
+              {/* Trip Constraints Form */}
+              <form
+                onSubmit={handleFindTravelWindows}
+                className="rounded-3xl border border-ink/10 bg-white p-6 shadow-xs dark:border-white/10 dark:bg-dark-surface sm:p-8"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-forest/10 text-forest dark:bg-lime/20 dark:text-lime">
+                    <Sliders size={20} />
+                  </span>
+                  <div>
+                    <h2 className="text-lg font-bold text-ink dark:text-dark-ink">
+                      Your Trip Preferences
+                    </h2>
+                    <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
+                      Select how long you wish to stay home and any date restrictions.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-6 grid gap-5 sm:grid-cols-3">
+                  {/* Duration Slider / Select */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="pref-duration" className="text-xs font-bold uppercase tracking-wider text-ink/80 dark:text-dark-muted">
+                        Trip Duration
+                      </label>
+                      <span className="text-xs font-bold text-forest dark:text-lime">
+                        {duration} days ({duration - 1} nights)
+                      </span>
+                    </div>
+                    <input
+                      id="pref-duration"
+                      type="range"
+                      min={2}
+                      max={21}
+                      value={duration}
+                      onChange={(e) => setDuration(Number(e.target.value))}
+                      className="mt-3 w-full accent-forest dark:accent-lime"
+                    />
+                    <div className="mt-1 flex justify-between text-[10px] text-ink/60 dark:text-dark-muted">
+                      <span>2 days</span>
+                      <span>7 days</span>
+                      <span>14 days</span>
+                      <span>21 days</span>
+                    </div>
+                  </div>
+
+                  {/* Earliest Departure */}
+                  <div>
+                    <label htmlFor="pref-earliest" className="block text-xs font-bold uppercase tracking-wider text-ink/80 dark:text-dark-muted">
+                      Earliest Departure
+                    </label>
+                    <input
+                      id="pref-earliest"
+                      required
+                      type="date"
+                      value={earliest}
+                      onChange={(e) => setEarliest(e.target.value)}
+                      className="mt-2 w-full rounded-xl border border-ink/15 bg-white p-3 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                    />
+                  </div>
+
+                  {/* Latest Return */}
+                  <div>
+                    <label htmlFor="pref-latest" className="block text-xs font-bold uppercase tracking-wider text-ink/80 dark:text-dark-muted">
+                      Latest Return
+                    </label>
+                    <input
+                      id="pref-latest"
+                      required
+                      type="date"
+                      value={latest}
+                      onChange={(e) => setLatest(e.target.value)}
+                      className="mt-2 w-full rounded-xl border border-ink/15 bg-white p-3 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-6 grid gap-6 md:grid-cols-2">
+                  {/* Excluded Dates */}
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink/80 dark:text-dark-muted">
+                      Dates you cannot travel
+                    </h3>
+                    <p className="mt-1 text-xs leading-5 text-ink/70 dark:text-dark-muted">
+                      Any travel window overlapping an excluded date is omitted.
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <input
+                        type="date"
+                        value={excludedDraft}
+                        onChange={(e) => setExcludedDraft(e.target.value)}
+                        className="min-w-0 flex-1 rounded-xl border border-ink/15 bg-white px-3 py-2 text-xs text-ink dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink"
+                      />
+                      <button
+                        type="button"
+                        onClick={addExcludedDate}
+                        disabled={!excludedDraft}
+                        className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-paper px-3 py-2 text-xs font-semibold text-ink transition hover:border-forest disabled:opacity-40 dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime"
+                      >
+                        <Plus size={14} /> Add
+                      </button>
+                    </div>
+
+                    {excluded.length > 0 && (
+                      <ul className="mt-3 flex flex-wrap gap-2">
+                        {excluded.map((d) => (
+                          <li
+                            key={d}
+                            className="flex items-center gap-1.5 rounded-full border border-ink/10 bg-paper px-3 py-1 text-xs font-medium text-ink dark:border-white/10 dark:bg-dark-subtle dark:text-dark-ink"
+                          >
+                            {formatIndianDate(d)}
+                            <button
+                              type="button"
+                              onClick={() => removeExcludedDate(d)}
+                              className="text-ink/60 hover:text-rose-600 dark:text-dark-muted"
+                            >
+                              <X size={13} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* Toggles */}
+                  <div className="space-y-4">
+                    <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-ink/8 bg-paper/60 p-4 dark:border-white/8 dark:bg-dark-subtle/50">
+                      <input
+                        type="checkbox"
+                        checked={blockOnExams}
+                        onChange={(e) => setBlockOnExams(e.target.checked)}
+                        className="mt-1 accent-forest"
+                      />
+                      <span>
+                        <span className="block text-xs font-bold text-ink dark:text-dark-ink">
+                          Avoid Examinations (15× Protection)
+                        </span>
+                        <span className="mt-1 block text-xs leading-5 text-ink/70 dark:text-dark-muted">
+                          Windows overlapping mid-terms or end-semester exams are completely excluded.
+                        </span>
+                      </span>
+                    </label>
+
+                    <div className="flex items-center justify-between rounded-2xl border border-ink/8 bg-paper/60 p-4 dark:border-white/8 dark:bg-dark-subtle/50">
+                      <div>
+                        <span className="block text-xs font-bold text-ink dark:text-dark-ink">
+                          Lab Batch Filter
+                        </span>
+                        <span className="mt-0.5 block text-xs text-ink/70 dark:text-dark-muted">
+                          Filter out practicals of other batches
+                        </span>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setStudentLabBatch("1")}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                            studentLabBatch === "1"
+                              ? "bg-forest text-lime shadow-2xs"
+                              : "bg-white text-ink/70 border border-ink/10 dark:bg-dark-surface dark:text-dark-muted"
+                          }`}
+                        >
+                          Batch 1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStudentLabBatch("2")}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                            studentLabBatch === "2"
+                              ? "bg-forest text-lime shadow-2xs"
+                              : "bg-white text-ink/70 border border-ink/10 dark:bg-dark-surface dark:text-dark-muted"
+                          }`}
+                        >
+                          Batch 2
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStudentLabBatch("all")}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                            studentLabBatch === "all"
+                              ? "bg-forest text-lime shadow-2xs"
+                              : "bg-white text-ink/70 border border-ink/10 dark:bg-dark-surface dark:text-dark-muted"
+                          }`}
+                        >
+                          All
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {fieldErrors.length > 0 && (
+                  <div
+                    role="alert"
+                    className="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                  >
+                    <div className="flex items-center gap-2 font-bold">
+                      <CircleAlert size={16} /> Check these trip details
+                    </div>
+                    <ul className="mt-2 list-inside list-disc space-y-1">
+                      {fieldErrors.map((err, i) => (
+                        <li key={i}>{err}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="mt-8 flex flex-col gap-3 border-t border-ink/8 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-white/10">
+                  <p className="text-xs text-ink/70 dark:text-dark-muted">
+                    Deterministic penalty weighting: Lectures 1× · Tutorials 2× · Practicals 4× · Assessments 15×.
+                  </p>
+                  <button
+                    disabled={optimizing}
+                    type="submit"
+                    className="inline-flex items-center justify-center rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:opacity-50 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
+                  >
+                    {optimizing ? (
+                      <>
+                        <LoaderCircle className="mr-2 animate-spin" size={16} /> Finding Best Dates…
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="mr-2" size={16} /> Find Travel Windows
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              {/* Optimization Results */}
+              {result && (
+                <section className="space-y-6">
+                  <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/8 pb-3 dark:border-white/10">
+                    <div>
+                      <h2 className="text-xl font-bold text-ink dark:text-dark-ink">
+                        Top Travel Windows
+                      </h2>
+                      <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                        Evaluated {result.windows_evaluated} potential windows · {result.recommendations.length} ranked options
+                      </p>
+                    </div>
+                    <span className="text-xs font-medium text-forest dark:text-lime">
+                      MIT Manipal Calendar Applied
+                    </span>
+                  </div>
+
+                  {result.recommendations.length === 0 ? (
+                    <div className="rounded-2xl border border-amber-300/40 bg-amber-500/10 p-6 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
+                      <h3 className="flex items-center gap-2 font-bold text-amber-950 dark:text-amber-100">
+                        <CircleAlert size={17} /> No Eligible Travel Windows Found
+                      </h3>
+                      <p className="mt-2 leading-6">
+                        Every possible {duration}-day window within your date range overlaps an exam or an excluded date. Try adjusting your dates or turning off &quot;Avoid Examinations&quot;.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Recommendations Grid */}
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        {result.recommendations.map((rec) => {
+                          const isSelected = selectedId === rec.rank;
+                          const isSaved = savedRanks.includes(rec.rank);
+                          const isCompared = compareRanks.includes(rec.rank);
+
+                          return (
+                            <article
+                              key={rec.rank}
+                              className={`rounded-2xl border bg-white p-5 shadow-2xs transition dark:bg-dark-surface ${
+                                isSelected
+                                  ? "border-forest/60 ring-1 ring-forest/20 dark:border-lime/60 dark:ring-lime/20"
+                                  : "border-ink/10 dark:border-white/10"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-xs font-bold uppercase tracking-[.13em] text-forest dark:text-lime">
+                                    Option {rec.rank}
+                                  </p>
+                                  <h3 className="mt-1 text-xl font-bold tracking-tight text-ink dark:text-dark-ink">
+                                    {formatIndianDateRange(rec.departure_date, rec.return_date)}
+                                  </h3>
+                                  <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
+                                    {rec.duration_days} calendar days · {rec.duration_days - 1} nights at home
+                                  </p>
+                                </div>
+                                <div className="text-right">
+                                  <p className="text-2xl font-bold text-ink dark:text-dark-ink">
+                                    {rec.weighted_penalty}
+                                  </p>
+                                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink/70 dark:text-dark-muted">
+                                    Weighted Penalty
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="mt-4 grid grid-cols-3 gap-2 text-xs sm:grid-cols-5">
+                                <StatCard label="Missed" value={rec.missed_sessions.length} />
+                                <StatCard label="Lectures" value={rec.missed_lectures} />
+                                <StatCard label="Tutorials" value={rec.missed_tutorials} />
+                                <StatCard label="Labs" value={rec.missed_practicals} />
+                                <StatCard label="Exams" value={rec.missed_assessments} />
+                              </div>
+
+                              <p className="mt-4 text-xs leading-5 text-ink/80 dark:text-dark-muted">
+                                {rec.explanation}
+                              </p>
+
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-ink/8 pt-4 dark:border-white/10">
+                                <label className="flex cursor-pointer items-center gap-2 text-xs text-ink/80 dark:text-dark-muted">
+                                  <input
+                                    type="checkbox"
+                                    checked={isCompared}
+                                    onChange={() => toggleCompare(rec.rank)}
+                                    className="accent-forest"
+                                  />
+                                  Compare
+                                </label>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSave(rec.rank)}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-forest dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime"
+                                  >
+                                    <Bookmark
+                                      size={13}
+                                      className={isSaved ? "fill-forest text-forest dark:fill-lime dark:text-lime" : ""}
+                                    />
+                                    {isSaved ? "Saved" : "Save"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedId(rec.rank)}
+                                    className="rounded-full bg-forest px-4 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
+                                  >
+                                    Details
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+
+                      {/* Side-by-Side Comparison Table if multiple selected */}
+                      {comparedRecommendations.length >= 2 && (
+                        <div className="overflow-hidden rounded-2xl border border-ink/10 bg-white shadow-2xs dark:border-white/10 dark:bg-dark-surface">
+                          <div className="border-b border-ink/8 p-5 dark:border-white/10">
+                            <h3 className="text-base font-bold text-ink dark:text-dark-ink">
+                              Compare Selected Windows
+                            </h3>
+                            <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                              Side-by-side trade-off matrix
+                            </p>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full min-w-[600px] text-left text-xs">
+                              <thead className="bg-paper text-ink/70 dark:bg-dark-subtle dark:text-dark-muted">
+                                <tr>
+                                  <th className="p-3 font-semibold">Window</th>
+                                  <th className="p-3 font-semibold">Missed Total</th>
+                                  <th className="p-3 font-semibold">Lectures</th>
+                                  <th className="p-3 font-semibold">Tutorials</th>
+                                  <th className="p-3 font-semibold">Labs</th>
+                                  <th className="p-3 font-semibold">Assessments</th>
+                                  <th className="p-3 font-semibold">Penalty</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-ink/8 dark:divide-white/8">
+                                {comparedRecommendations.map((r) => (
+                                  <tr key={r.rank}>
+                                    <td className="p-3 font-bold text-ink dark:text-dark-ink">
+                                      Option {r.rank}: {formatIndianDateRange(r.departure_date, r.return_date)}
+                                    </td>
+                                    <td className="p-3">{r.missed_sessions.length}</td>
+                                    <td className="p-3">{r.missed_lectures}</td>
+                                    <td className="p-3">{r.missed_tutorials}</td>
+                                    <td className="p-3">{r.missed_practicals}</td>
+                                    <td className="p-3">{r.missed_assessments}</td>
+                                    <td className="p-3 font-bold text-forest dark:text-lime">
+                                      {r.weighted_penalty}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Selected Window Breakdown & Calendar View */}
+                      {selectedRecommendation && (
+                        <div className="grid gap-6 xl:grid-cols-[1.1fr_.9fr]">
+                          <div className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
+                            <div className="flex items-center justify-between gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
+                              <div>
+                                <p className="text-xs font-bold uppercase tracking-wider text-forest dark:text-lime">
+                                  Option {selectedRecommendation.rank} Details
+                                </p>
+                                <h3 className="mt-1 text-lg font-bold text-ink dark:text-dark-ink">
+                                  Missed Class Sessions
+                                </h3>
+                              </div>
+                              <span className="rounded-full bg-paper px-3 py-1 text-xs font-semibold text-ink/80 dark:bg-dark-subtle dark:text-dark-ink">
+                                {selectedRecommendation.missed_sessions.length} total classes missed
+                              </span>
+                            </div>
+
+                            {selectedRecommendation.missed_sessions.length > 0 ? (
+                              <div className="mt-4 divide-y divide-ink/8 dark:divide-white/8">
+                                {selectedRecommendation.missed_sessions.map((missed, i) => (
+                                  <div
+                                    key={`${missed.session_id}-${missed.date}-${i}`}
+                                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+                                  >
+                                    <div>
+                                      <p className="font-semibold text-ink dark:text-dark-ink">
+                                        {missed.subject}
+                                      </p>
+                                      <p className="mt-0.5 text-[11px] text-ink/70 dark:text-dark-muted">
+                                        {formatIndianDate(missed.date)} · {missed.session_type}
+                                        {missed.subject_code ? ` · ${missed.subject_code}` : ""}
+                                      </p>
+                                    </div>
+                                    <div className="text-right">
+                                      <p className="font-semibold text-ink dark:text-dark-ink">
+                                        {missed.start_time.slice(0, 5)}–{missed.end_time.slice(0, 5)}
+                                      </p>
+                                      <p className="mt-0.5 text-[11px] text-ink/70 dark:text-dark-muted">
+                                        weight {missed.weight}
+                                      </p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="mt-5 flex items-center gap-2 rounded-xl border border-forest/20 bg-forest/10 p-4 text-xs font-semibold text-forest dark:border-lime/30 dark:bg-lime/20 dark:text-lime">
+                                <Check size={16} /> Zero classes missed in this travel window! Perfect time to travel.
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Academic Calendar Grid Visualization */}
+                          <div className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
+                            <div className="flex items-start gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
+                              <CalendarDays className="mt-0.5 text-forest dark:text-lime" size={20} />
+                              <div>
+                                <h3 className="text-base font-bold text-ink dark:text-dark-ink">
+                                  Semester Calendar Preview
+                                </h3>
+                                <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
+                                  {formatIndianDateRange(
+                                    selectedRecommendation.departure_date,
+                                    selectedRecommendation.return_date
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap gap-4 text-xs text-ink/80 dark:text-dark-muted">
+                              <span className="flex items-center gap-1.5">
+                                <i className="h-3 w-3 rounded-xs bg-forest dark:bg-lime" /> Trip Window
+                              </span>
+                              <span className="flex items-center gap-1.5">
+                                <i className="h-3 w-3 rounded-xs bg-amber-400 dark:bg-amber-500" /> Holiday / Exam
+                              </span>
+                            </div>
+
+                            <CalendarPreviewMonth
+                              startDate={earliest}
+                              endDate={latest}
+                              departureDate={selectedRecommendation.departure_date}
+                              returnDate={selectedRecommendation.return_date}
+                              events={calendar?.events || []}
+                            />
+                          </div>
+
+                          {/* Flight Discovery Section powered by Skyscanner */}
+                          <FlightDiscovery
+                            recommendation={selectedRecommendation}
+                            sessions={sessions}
+                            institutionId={activeInstitution?.id || "mit_manipal"}
+                            semesterId={activeSemester?.id}
+                            preferences={{
+                              duration_days: duration,
+                              earliest_departure: earliest,
+                              latest_return: latest,
+                              excluded_dates: excluded,
+                              block_on_exams: blockOnExams,
+                              student_lab_batch: studentLabBatch === "all" ? null : studentLabBatch,
+                            }}
+                            isCalendarVerified={activeInstitution?.calendar_status === "verified"}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+
+              {/* Previous Planning History from Local Device */}
+              {history.length > 0 && (
+                <section className="mt-12">
+                  <div className="flex items-end justify-between border-b border-ink/8 pb-3 dark:border-white/10">
+                    <div>
+                      <h2 className="text-lg font-bold text-ink dark:text-dark-ink">
+                        Previous Planning Searches
+                      </h2>
+                      <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
+                        Saved locally in your device history
+                      </p>
+                    </div>
+                    <span className="text-xs text-ink/70 dark:text-dark-muted">
+                      {history.length} search{history.length === 1 ? "" : "es"}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    {history.slice(0, 6).map((h) => (
+                      <div
+                        key={h.id}
+                        className="rounded-2xl border border-ink/10 bg-white p-4 shadow-2xs dark:border-white/10 dark:bg-dark-surface"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-ink dark:text-dark-ink">
+                            {new Date(h.created_at).toLocaleDateString()}
+                          </span>
+                          <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold text-forest dark:bg-lime/20 dark:text-lime">
+                            {h.duration_days} days
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                          {formatIndianDateRange(h.earliest_departure, h.latest_return)}
+                        </p>
+                        <p className="mt-2 text-xs font-semibold text-forest dark:text-lime">
+                          {h.recommendations.length} recommended window{h.recommendations.length === 1 ? "" : "s"}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+
+      <SiteFooter />
+    </div>
+  );
+}
+
+function StatCard({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-xl border border-ink/8 bg-paper/60 p-2 text-center dark:border-white/8 dark:bg-dark-subtle/50">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-ink/70 dark:text-dark-muted">
+        {label}
+      </p>
+      <p className="mt-1 font-bold text-ink dark:text-dark-ink">{value}</p>
+    </div>
+  );
+}
+
+function CalendarPreviewMonth({
+  startDate,
+  endDate,
+  departureDate,
+  returnDate,
+  events,
+}: {
+  startDate: string;
+  endDate: string;
+  departureDate: string;
+  returnDate: string;
+  events: Array<{ start_date: string; end_date: string; title: string }>;
+}) {
+  const tripSet = useMemo(
+    () => new Set(enumerateDates(departureDate, returnDate)),
+    [departureDate, returnDate]
+  );
+
+  // Show the month of the trip
+  const tripMonth = departureDate.slice(0, 7);
+  const [yearStr, monthStr] = tripMonth.split("-");
+  const year = Number(yearStr) || 2026;
+  const monthNum = Number(monthStr) || 10;
+
+  const firstDay = new Date(Date.UTC(year, monthNum - 1, 1));
+  const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+  const cells: (string | null)[] = [
+    ...Array(firstDay.getUTCDay()).fill(null),
+    ...Array.from(
+      { length: daysInMonth },
+      (_, index) => `${tripMonth}-${String(index + 1).padStart(2, "0")}`
+    ),
+  ];
+  while (cells.length % 7) cells.push(null);
+
+  return (
+    <div className="mt-4 rounded-xl border border-ink/8 bg-paper/40 p-3 dark:border-white/8 dark:bg-dark-subtle/30">
+      <h4 className="mb-2 text-center text-xs font-bold text-ink dark:text-dark-ink">
+        {firstDay.toLocaleDateString(undefined, {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        })}
+      </h4>
+      <div className="grid grid-cols-7 gap-1 text-center">
+        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+          <span key={`${d}-${i}`} className="pb-1 text-[10px] font-bold text-ink/70 dark:text-dark-muted">
+            {d}
+          </span>
+        ))}
+        {cells.map((val, idx) => {
+          const isTrip = Boolean(val && tripSet.has(val));
+          const hasEvent = Boolean(
+            val && events.some((ev) => ev.start_date <= val && val <= ev.end_date)
+          );
+
+          let bgClass = "bg-paper text-ink/65 dark:bg-dark-subtle dark:text-dark-muted";
+          if (!val) {
+            bgClass = "opacity-0";
+          } else if (isTrip) {
+            bgClass = "bg-forest font-bold text-white dark:bg-lime dark:text-dark-bg";
+          } else if (hasEvent) {
+            bgClass = "bg-amber-400 font-semibold text-amber-950 dark:bg-amber-500";
+          }
+
+          return (
+            <span
+              key={`${val ?? "empty"}-${idx}`}
+              className={`grid aspect-square place-items-center rounded-md text-[10px] ${bgClass}`}
+            >
+              {val ? Number(val.slice(-2)) : ""}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
