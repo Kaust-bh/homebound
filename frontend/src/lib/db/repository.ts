@@ -95,34 +95,7 @@ export const SEEDED_INSTITUTIONS: InstitutionRecord[] = [
     state: "Karnataka",
     calendar_status: "verified",
     calendar_message: "Verified central academic calendar (45 events).",
-    academic_system: "semester",
     is_active: true,
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: "vit_vellore",
-    code: "vit_vellore",
-    name: "Vellore Institute of Technology, Vellore",
-    short_name: "VIT Vellore",
-    campus: "Vellore",
-    state: "Tamil Nadu",
-    calendar_status: "pending_verification",
-    calendar_message: "Academic calendar verification pending.",
-    academic_system: "ffcs_slots",
-    is_active: false,
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: "vit_chennai",
-    code: "vit_chennai",
-    name: "Vellore Institute of Technology, Chennai",
-    short_name: "VIT Chennai",
-    campus: "Chennai",
-    state: "Tamil Nadu",
-    calendar_status: "pending_verification",
-    calendar_message: "Academic calendar verification pending.",
-    academic_system: "ffcs_slots",
-    is_active: false,
     updated_at: new Date().toISOString(),
   },
 ];
@@ -139,7 +112,7 @@ export async function listInstitutions(): Promise<InstitutionRecord[]> {
         memoryStore.institutions.set(inst.id, { ...inst });
       });
     }
-    return Array.from(memoryStore.institutions.values());
+    return [memoryStore.institutions.get(DEFAULT_INSTITUTION_ID) || SEEDED_INSTITUTIONS[0]];
   }
 
   const db = getDatabase();
@@ -149,7 +122,9 @@ export async function listInstitutions(): Promise<InstitutionRecord[]> {
     return [...SEEDED_INSTITUTIONS];
   }
 
-  return await db.institutions.toArray();
+  const mit = await db.institutions.get(DEFAULT_INSTITUTION_ID);
+  if (!mit) await db.institutions.put(SEEDED_INSTITUTIONS[0]);
+  return [mit || SEEDED_INSTITUTIONS[0]];
 }
 
 export async function getActiveInstitution(): Promise<InstitutionRecord> {
@@ -160,8 +135,10 @@ export async function getActiveInstitution(): Promise<InstitutionRecord> {
         memoryStore.institutions.set(inst.id, { ...inst });
       });
     }
-    const active = Array.from(memoryStore.institutions.values()).find((i) => i.is_active);
-    return active || memoryStore.institutions.get(DEFAULT_INSTITUTION_ID) || SEEDED_INSTITUTIONS[0];
+    const mit = memoryStore.institutions.get(DEFAULT_INSTITUTION_ID) || SEEDED_INSTITUTIONS[0];
+    mit.is_active = true;
+    memoryStore.institutions.set(DEFAULT_INSTITUTION_ID, mit);
+    return mit;
   }
 
   const db = getDatabase();
@@ -171,17 +148,13 @@ export async function getActiveInstitution(): Promise<InstitutionRecord> {
     return SEEDED_INSTITUTIONS[0];
   }
 
-  const active = institutions.find((i) => i.is_active);
-  if (active) return active;
-
-  // If no institution active, default to MIT Manipal
-  const mit = institutions.find((i) => i.id === DEFAULT_INSTITUTION_ID) || institutions[0];
-  await db.institutions.update(mit.id, { is_active: true, updated_at: new Date().toISOString() });
+  const mit = institutions.find((i) => i.id === DEFAULT_INSTITUTION_ID) || SEEDED_INSTITUTIONS[0];
+  await db.institutions.put({ ...mit, is_active: true, updated_at: new Date().toISOString() });
   return { ...mit, is_active: true };
 }
 
 export async function setActiveInstitution(institutionId: string): Promise<void> {
-  const normalizedId = institutionId.toLowerCase().trim();
+  const normalizedId = DEFAULT_INSTITUTION_ID;
   const isAvailable = await isStorageAvailable();
   const now = new Date().toISOString();
 

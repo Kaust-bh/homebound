@@ -62,8 +62,8 @@ Extraction Rules:
      * Set to "2" for Batch 2 practical sessions.
      * Set to "both" for shared lectures, tutorials, or whole-class sessions that apply to all students.
      * Set to "unknown" for practical sessions where batch applicability is ambiguous or not stated. Never assign a practical to both batches unless explicitly stated.
-   - Original_Subgroup: Preserve the exact original timetable label (e.g. "H1", "H2", "A1", "A2", "Batch 1", "Group 2") whenever available. Do not discard original labels.
-   - Student Interaction: Inspect the timetable for practical/lab sessions. If batch selection matters, ask the student: "Are you in Batch 1 or Batch 2?" Ask only when relevant (do not ask if no batch-specific practicals exist). If the timetable uses section-specific labels such as H1/H2 or A1/A2, explain that these correspond to Batch 1 or Batch 2 and ask the student to confirm if unclear. Never infer a student's batch from their section, name, or unrelated information. Preserve uncertainty instead of inventing mappings.
+   - Original_Subgroup: Preserve the exact original timetable label (e.g. "H1", "H2", "Batch 1", "Group 2") whenever available. Do not discard original labels.
+   - Student Interaction: Inspect the timetable for practical/lab sessions. If batch selection matters, ask the student: "Are you in Batch 1 or Batch 2?" Ask only when relevant (do not ask if no batch-specific practicals exist). If the timetable uses subgroup labels such as H1/H2, explain that they may correspond to Batch 1 or Batch 2 and ask the student to confirm if unclear. Never infer a student's batch from their section, name, or unrelated information. Preserve uncertainty instead of inventing mappings.
 7. Independent Self-Verification Pass: Before generating the final output, re-examine the original document or image to independently verify every weekday, time slot, course, section, and lab batch. Compare your initial extraction against this check. Ensure no sessions were skipped, duplicated, or shifted into an incorrect day.
 8. Never Invent Information: Do not guess, fabricate, or extrapolate missing subjects, rooms, or times. Only extract information explicitly stated in the source timetable.
 9. Discrepancies & Ambiguous Entries: If any timetable entries are ambiguous, unclear, or conflicting, do not guess. Include the verified sessions in the CSV (using "unknown" for uncertain batches), and report any discrepancies, ambiguous subgroup assignments, or uncertain items in a separate "Ambiguous Entries" section outside the CSV block.
@@ -76,7 +76,7 @@ Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 3,Prof. Alan Turin
 Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 4,Dr. Claude Shannon,Section H,2,H2
 Linear Algebra,MATH205,Wednesday,11:00,12:00,Tutorial,Room 102,Dr. Carl Gauss,Section H,both,
 Computer Networks,CS203,Thursday,10:00,11:30,Lecture,Hall B,Dr. Claude Shannon,Section H,both,
-Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Section A,1,Group A1`;
+Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Section A,1,Group 1`;
 }
 
 export const SAMPLE_AI_TIMETABLE_CSV = `${TIMETABLE_CSV_HEADER_ROW}
@@ -85,4 +85,4 @@ Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 3,Prof. Alan Turin
 Operating Systems Lab,CS202,Tuesday,14:00,16:00,Practical,Lab 4,Dr. Claude Shannon,Section H,2,H2
 Linear Algebra,MATH205,Wednesday,11:00,12:00,Tutorial,Room 102,Dr. Carl Gauss,Section H,both,
 Computer Networks,CS203,Thursday,10:00,11:30,Lecture,Hall B,Dr. Claude Shannon,Section H,both,
-Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Section A,1,Group A1`;
+Software Engineering Workshop,CS204,Friday,13:30,15:30,Lab,Lab 1,Dr. Grace Hopper,Section A,1,Group 1`;

@@ -199,7 +199,7 @@ export function TimetablePreview({
     return Array.from(batches).sort();
   }, [sessions]);
 
-  // Original subgroup labels mapped to Batch 1 and Batch 2 (e.g. H1/H2, A1/A2)
+  // Original subgroup labels mapped to Batch 1 and Batch 2 (e.g. H1/H2)
   const originalSubgroupLabels = useMemo(() => {
     let b1Label = "";
     let b2Label = "";

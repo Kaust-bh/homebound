@@ -161,16 +161,6 @@ describe("Skyscanner Flight Discovery Integration", () => {
       expect(mit.nearbyAirports[0].city).toBe("Mangaluru");
     });
 
-    it("provides VIT Vellore campus airport suggestions", () => {
-      const vellore = getInstitution("vit_vellore");
-      expect(vellore.nearbyAirports.map((a) => a.code)).toEqual(["MAA", "BLR", "TIR"]);
-    });
-
-    it("provides VIT Chennai campus airport suggestions", () => {
-      const chennai = getInstitution("vit_chennai");
-      expect(chennai.nearbyAirports.map((a) => a.code)).toEqual(["MAA", "BLR"]);
-    });
-
     it("provides list of common student travel destination airports across India", () => {
       expect(COMMON_DESTINATION_AIRPORTS.length).toBeGreaterThanOrEqual(10);
       const codes = COMMON_DESTINATION_AIRPORTS.map((a) => a.code);

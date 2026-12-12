@@ -78,7 +78,7 @@ describe("AI timetable extraction prompt", () => {
 
     // Student interaction & confirmation rules
     expect(prompt).toMatch(/Are you in Batch 1 or Batch 2\?/i);
-    expect(prompt).toMatch(/H1\/H2|A1\/A2/i);
+    expect(prompt).toMatch(/H1\/H2/i);
     expect(prompt).toMatch(/never infer/i);
 
     // Strict validation - never invent info

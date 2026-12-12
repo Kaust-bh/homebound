@@ -1,8 +1,8 @@
-export type InstitutionId = "mit_manipal" | "vit_vellore" | "vit_chennai";
+export type InstitutionId = "mit_manipal";
 export type CalendarStatus = "verified" | "pending_verification";
 
 export interface AirportSuggestion {
-  code: string; // 3-letter IATA code
+  code: string;
   name: string;
   city: string;
   distance?: string;
@@ -17,7 +17,6 @@ export interface Institution {
   state: string;
   calendarStatus: CalendarStatus;
   calendarMessage: string;
-  academicSystem: "semester" | "ffcs_slots";
   defaultAcademicYear: string;
   isSupported: boolean;
   nearbyAirports: AirportSuggestion[];
@@ -52,101 +51,22 @@ export const INSTITUTIONS: Institution[] = [
     state: "Karnataka",
     calendarStatus: "verified",
     calendarMessage: "Verified central academic calendar (45 events).",
-    academicSystem: "semester",
     defaultAcademicYear: "2026-27",
     isSupported: true,
     nearbyAirports: [
-      {
-        code: "IXE",
-        name: "Mangaluru International Airport",
-        city: "Mangaluru",
-        distance: "~65 km from Manipal",
-      },
-      {
-        code: "BLR",
-        name: "Kempegowda International Airport",
-        city: "Bengaluru",
-        distance: "~390 km / Rail connection",
-      },
-      {
-        code: "GOI",
-        name: "Dabolim Airport",
-        city: "Goa",
-        distance: "~280 km from Manipal",
-      },
-    ],
-  },
-  {
-    id: "vit_vellore",
-    code: "vit_vellore",
-    name: "Vellore Institute of Technology, Vellore",
-    shortName: "VIT Vellore",
-    campus: "Vellore",
-    state: "Tamil Nadu",
-    calendarStatus: "pending_verification",
-    calendarMessage: "Academic calendar verification pending.",
-    academicSystem: "ffcs_slots",
-    defaultAcademicYear: "2026-27",
-    isSupported: true,
-    nearbyAirports: [
-      {
-        code: "MAA",
-        name: "Chennai International Airport",
-        city: "Chennai",
-        distance: "~130 km from Vellore",
-      },
-      {
-        code: "BLR",
-        name: "Kempegowda International Airport",
-        city: "Bengaluru",
-        distance: "~200 km from Vellore",
-      },
-      {
-        code: "TIR",
-        name: "Tirupati Airport",
-        city: "Tirupati",
-        distance: "~110 km from Vellore",
-      },
-    ],
-  },
-  {
-    id: "vit_chennai",
-    code: "vit_chennai",
-    name: "Vellore Institute of Technology, Chennai",
-    shortName: "VIT Chennai",
-    campus: "Chennai",
-    state: "Tamil Nadu",
-    calendarStatus: "pending_verification",
-    calendarMessage: "Academic calendar verification pending.",
-    academicSystem: "ffcs_slots",
-    defaultAcademicYear: "2026-27",
-    isSupported: true,
-    nearbyAirports: [
-      {
-        code: "MAA",
-        name: "Chennai International Airport",
-        city: "Chennai",
-        distance: "~28 km from Kelambakkam",
-      },
-      {
-        code: "BLR",
-        name: "Kempegowda International Airport",
-        city: "Bengaluru",
-        distance: "~330 km from Chennai",
-      },
+      { code: "IXE", name: "Mangaluru International Airport", city: "Mangaluru", distance: "~65 km from Manipal" },
+      { code: "BLR", name: "Kempegowda International Airport", city: "Bengaluru", distance: "~390 km / Rail connection" },
+      { code: "GOI", name: "Dabolim Airport", city: "Goa", distance: "~280 km from Manipal" },
     ],
   },
 ];
 
 export const DEFAULT_INSTITUTION_ID: InstitutionId = "mit_manipal";
 
-export function getInstitution(id?: string | null): Institution {
-  if (!id) return INSTITUTIONS[0];
-  const found = INSTITUTIONS.find((i) => i.id === id.toLowerCase().trim());
-  return found || INSTITUTIONS[0];
+export function getInstitution(_id?: string | null): Institution {
+  return INSTITUTIONS[0];
 }
 
-export function isCalendarVerified(id?: string | null): boolean {
-  const inst = getInstitution(id);
-  return inst.calendarStatus === "verified";
+export function isCalendarVerified(_id?: string | null): boolean {
+  return true;
 }

@@ -570,38 +570,6 @@ Computer Networks Lab,CS3103,Wednesday,14:00,17:00,practical,Lab 3,Dr. Rao,Secti
   await expect(page.getByRole("heading", { name: "No timetable saved on this device" })).toBeVisible();
 });
 
-test("V3.0 Phase 3: Multi-institution switching and calendar verification notices", async ({ page }) => {
-  // 1. Start at settings page
-  await page.goto("/settings");
-  await expect(page.getByRole("heading", { name: "Platform & Data Settings" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "MIT Manipal" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "VIT Vellore" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "VIT Chennai" })).toBeVisible();
-
-  // 2. Switch institution to VIT Vellore
-  await page.locator('[data-institution-id="vit_vellore"]').getByRole("button", { name: "Select" }).click();
-  await expect(page.getByText(/Active institution switched to VIT Vellore/i)).toBeVisible();
-
-  // 3. Header should reflect VIT Vellore
-  await expect(page.locator("header").getByText("VIT Vellore").first()).toBeVisible();
-
-  // 4. Navigate to /planning and verify academic calendar pending notice
-  await page.goto("/planning");
-  await expect(page.getByRole("heading", { name: "Academic calendar verification pending" })).toBeVisible();
-  await expect(page.getByText(/Authoritative calendar dates and exam schedules for Vellore Institute of Technology, Vellore/i).or(page.getByText(/Academic calendar verification pending for Vellore Institute of Technology, Vellore/i))).toBeVisible();
-
-  // 5. Navigate to /upload and verify VIT FFCS messaging
-  await page.goto("/upload");
-  await expect(page.getByText("Vellore Institute of Technology, Vellore")).toBeVisible();
-  await expect(page.getByText(/VTOP course registration/i)).toBeVisible();
-
-  // 6. Switch back to MIT Manipal in Settings
-  await page.goto("/settings");
-  await page.locator('[data-institution-id="mit_manipal"]').getByRole("button", { name: "Select" }).click();
-  await expect(page.getByText(/Active institution switched to MIT Manipal/i)).toBeVisible();
-  await expect(page.locator("header").getByText("MIT Manipal").first()).toBeVisible();
-});
-
 test("V3.0 Phase 4: Flight discovery prefill, date editing, academic impact recalculation, and Skyscanner URL generation", async ({ page, context }) => {
   const sampleCsv = `Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup
 Deep Learning,CS3101,Monday,09:00,10:00,lecture,AB5 204,Dr. Rao,Section H,both,Section H

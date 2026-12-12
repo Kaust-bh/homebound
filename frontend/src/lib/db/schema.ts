@@ -10,7 +10,6 @@ export interface InstitutionRecord {
   state: string;
   calendar_status?: "verified" | "pending_verification";
   calendar_message?: string;
-  academic_system?: "semester" | "ffcs_slots";
   is_active: boolean;
   updated_at: string;
 }

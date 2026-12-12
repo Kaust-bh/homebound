@@ -96,36 +96,16 @@ describe("Homebound V3.0 Phase 1: Local-First IndexedDB Persistence", () => {
       expect(inst.is_active).toBe(true);
     });
 
-    it("seeds all 3 institutions and manages active institution switching", async () => {
+    it("only exposes MIT Manipal as the supported institution", async () => {
       const institutions = await listInstitutions();
-      expect(institutions.length).toBe(3);
-      expect(institutions.map((i) => i.id).sort()).toEqual(["mit_manipal", "vit_chennai", "vit_vellore"]);
+      expect(institutions.map((i) => i.id)).toEqual(["mit_manipal"]);
+      expect(institutions[0].calendar_status).toBe("verified");
 
-      const mit = institutions.find((i) => i.id === "mit_manipal");
-      expect(mit?.calendar_status).toBe("verified");
-
-      const vellore = institutions.find((i) => i.id === "vit_vellore");
-      expect(vellore?.calendar_status).toBe("pending_verification");
-      expect(vellore?.academic_system).toBe("ffcs_slots");
-
-      // Default active institution is MIT Manipal
-      let active = await getActiveInstitution();
-      expect(active.id).toBe("mit_manipal");
-
-      // Switch to VIT Vellore
-      await setActiveInstitution("vit_vellore");
-      active = await getActiveInstitution();
-      expect(active.id).toBe("vit_vellore");
-
-      // Verify MIT Manipal is no longer active
-      const updatedList = await listInstitutions();
-      const updatedMit = updatedList.find((i) => i.id === "mit_manipal");
-      expect(updatedMit?.is_active).toBe(false);
+      await setActiveInstitution("unsupported");
+      expect((await getActiveInstitution()).id).toBe("mit_manipal");
     });
 
-    it("isolates semester and timetable data per institution", async () => {
-      // 1. In MIT Manipal: create active semester and timetable
-      await setActiveInstitution("mit_manipal");
+    it("keeps MIT Manipal timetable data active", async () => {
       const mitSem = await createOrGetActiveSemester({ institutionId: "mit_manipal" });
       const mitTt = await saveExtractedTimetable({
         institutionId: "mit_manipal",
@@ -134,26 +114,6 @@ describe("Homebound V3.0 Phase 1: Local-First IndexedDB Persistence", () => {
         sessions: [mockSessions[0]],
       });
 
-      // 2. Switch to VIT Chennai
-      await setActiveInstitution("vit_chennai");
-      const chennaiActiveTt = await getActiveTimetable();
-      // Chennai should have no timetables yet
-      expect(chennaiActiveTt).toBeNull();
-
-      const chennaiSem = await createOrGetActiveSemester({ institutionId: "vit_chennai" });
-      expect(chennaiSem.id).not.toBe(mitSem.id);
-      expect(chennaiSem.institution_id).toBe("vit_chennai");
-
-      // Save a timetable in Chennai
-      await saveExtractedTimetable({
-        institutionId: "vit_chennai",
-        semesterId: chennaiSem.id,
-        name: "Chennai Schedule",
-        sessions: [mockSessions[1]],
-      });
-
-      // 3. Switch back to MIT Manipal
-      await setActiveInstitution("mit_manipal");
       const mitRestoredTt = await getActiveTimetable();
       expect(mitRestoredTt).not.toBeNull();
       expect(mitRestoredTt?.timetable.id).toBe(mitTt.timetable.id);

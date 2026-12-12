@@ -291,15 +291,15 @@ export default function SettingsPage() {
               </span>
               <div>
                 <h2 className="text-lg font-bold text-ink dark:text-dark-ink">
-                  Academic Institution
+                  MIT Manipal Calendar
                 </h2>
                 <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
-                  Homebound applies verified centralized calendars and timetable models specific to your university.
+                  Homebound is focused on MIT Manipal and its verified central academic calendar.
                 </p>
               </div>
             </div>
 
-            <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            <div className="mt-6 grid max-w-xl gap-4">
               {institutions.map((inst) => {
                 const isActive = inst.id === activeInstitutionId;
                 const isVerified = inst.calendar_status === "verified";
@@ -339,9 +339,7 @@ export default function SettingsPage() {
                         {inst.campus}, {inst.state}
                       </p>
 
-                      <p className="mt-1 text-[11px] text-ink/60 dark:text-dark-muted">
-                        System: {inst.academic_system === "ffcs_slots" ? "VTOP FFCS Slot Matrix" : "Weekly Timetable Grid"}
-                      </p>
+                      <p className="mt-1 text-[11px] text-ink/60 dark:text-dark-muted">Weekly timetable grid</p>
                     </div>
 
                     <div className="mt-4 border-t border-ink/6 pt-3 dark:border-white/5">

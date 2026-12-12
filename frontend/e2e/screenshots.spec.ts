@@ -172,36 +172,6 @@ Discrete Mathematics,MA2101,Saturday,09:00,10:00,tutorial,AB5 301,Prof. Joshi,Se
   await page.screenshot({ path: join(SCREENSHOTS_DIR, "12_settings_and_backup.png") });
 
   // -------------------------------------------------------------
-  // 11. PHASE 3 MULTI-INSTITUTION SWITCHING & NOTICES
-  // -------------------------------------------------------------
-  // Settings with all 3 institutions
-  await page.goto("/settings", { waitUntil: "networkidle" });
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: join(SCREENSHOTS_DIR, "13_institution_switcher_settings.png") });
-
-  // Switch to VIT Vellore
-  await page.locator('[data-institution-id="vit_vellore"]').getByRole("button", { name: "Select" }).click();
-  await page.waitForTimeout(300);
-
-  // Upload page with VIT selection
-  await page.goto("/upload", { waitUntil: "networkidle" });
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: join(SCREENSHOTS_DIR, "14_institution_vit_upload.png") });
-
-  // Planning page with pending verification banner
-  await page.goto("/planning", { waitUntil: "networkidle" });
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: join(SCREENSHOTS_DIR, "15_institution_vit_planning_pending.png") });
-
-  // Reset back to MIT Manipal
-  await page.goto("/settings", { waitUntil: "networkidle" });
-  const mitSelectBtn = page.locator('[data-institution-id="mit_manipal"]').getByRole("button", { name: "Select" });
-  if (await mitSelectBtn.isVisible()) {
-    await mitSelectBtn.click();
-    await page.waitForTimeout(300);
-  }
-
-  // -------------------------------------------------------------
   // 12. PHASE 4 FLIGHT DISCOVERY & RECALCULATED IMPACT
   // -------------------------------------------------------------
   // Navigate to /planning with MIT Manipal

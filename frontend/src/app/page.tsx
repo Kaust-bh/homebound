@@ -4,7 +4,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
 const steps = [
-  { number: "01", title: "Bring your schedule", detail: "Upload your weekly timetable or VTOP registration. Homebound analyzes official academic calendars. You review every detail before it counts." },
+  { number: "01", title: "Bring your schedule", detail: "Upload your MIT Manipal timetable. Homebound analyzes the academic calendar, and you review the schedule before it counts." },
   { number: "02", title: "Set your kind of trip", detail: "Choose how long you want to be away and the dates that work for you." },
   { number: "03", title: "See the trade-offs", detail: "Compare the best windows by classes, labs and assessments you would miss." },
 ];
@@ -17,7 +17,7 @@ export default function HomePage() {
       <section id="top" className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-16 pt-10 lg:grid-cols-[1.05fr_.95fr] lg:px-10 lg:pb-20 lg:pt-16">
         <div>
           <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-forest/15 bg-white/70 px-3.5 py-2 text-xs font-medium text-forest dark:border-forest/30 dark:bg-dark-surface/80 dark:text-lime">
-            <span className="h-1.5 w-1.5 rounded-full bg-forest dark:bg-lime" /> Multi-institution academic travel planning
+            <span className="h-1.5 w-1.5 rounded-full bg-forest dark:bg-lime" /> MIT Manipal academic travel planning
           </div>
           <h1 className="max-w-2xl text-6xl font-semibold leading-[.98] tracking-[-.06em] sm:text-7xl lg:text-[5.7rem]">
             Go home.<br /><span className="text-forest dark:text-lime">Miss less.</span>
@@ -33,7 +33,7 @@ export default function HomePage() {
             >
               Find my best dates <ArrowRight className="ml-2 inline" size={16} />
             </a>
-            <span className="text-sm text-ink/70 dark:text-dark-muted">MIT Manipal · VIT Vellore · VIT Chennai</span>
+            <span className="text-sm text-ink/70 dark:text-dark-muted">MIT Manipal</span>
           </div>
           <div className="mt-14 flex items-center gap-3 text-xs font-medium text-ink/70 dark:text-dark-muted">
             <ShieldCheck size={16} className="text-forest dark:text-lime" /> Anonymous by design. Your schedule is never saved without your consent.

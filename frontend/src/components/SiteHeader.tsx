@@ -65,7 +65,7 @@ export function SiteHeader({ className = "" }: { className?: string }) {
             <Link
               href="/settings"
               className="hidden items-center gap-1.5 rounded-full border border-forest/15 bg-forest/5 px-2.5 py-1 text-[11px] font-semibold text-forest transition hover:bg-forest/10 dark:border-lime/20 dark:bg-lime/10 dark:text-lime sm:inline-flex"
-              title="Current Institution (Click to change in Settings)"
+              title="MIT Manipal academic calendar status"
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${

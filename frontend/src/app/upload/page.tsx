@@ -93,8 +93,6 @@ export default function UploadPage() {
     }
   }
 
-  const isFFCS = activeInstitution?.academic_system === "ffcs_slots";
-
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink transition-colors dark:bg-dark-bg dark:text-dark-ink">
       <SiteHeader />
@@ -118,11 +116,7 @@ export default function UploadPage() {
               Upload your weekly timetable.
             </h1>
             <p className="mt-4 max-w-xl text-sm leading-7 text-ink/75 dark:text-dark-muted">
-              {isFFCS ? (
-                <>Upload your VTOP course registration or class schedule (PDF, XLSX, or CSV). Homebound supports VIT slot patterns (e.g. A1, B1, TA1, L1+L2) and creates your visual weekly timetable.</>
-              ) : (
-                <>Upload your class schedule (PDF, XLSX, or CSV). Homebound automatically extracts your sessions onto your visual weekly timetable and calculates the best travel windows.</>
-              )}
+              Upload your MIT Manipal class schedule (PDF, XLSX, or CSV). Homebound extracts sessions into your visual weekly timetable and calculates the best travel windows.
             </p>
           </div>
 
