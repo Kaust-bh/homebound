@@ -4,7 +4,6 @@ import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from "re
 import {
   AlertCircle,
   ArrowRight,
-  Bookmark,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -22,7 +21,6 @@ import {
   Users,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
 import { DataManagementModal } from "@/components/DataManagementModal";
 import { TimetablePreview } from "@/components/TimetablePreview";
@@ -1349,18 +1347,6 @@ export function AnonymousPlanner() {
                 </div>
               )}
 
-              {/* Optional account save note */}
-              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink/10 bg-paper p-4 text-xs text-ink/70 dark:border-white/10 dark:bg-dark-subtle dark:text-dark-muted">
-                <p>
-                  Happy with your dates? Sign in to save this plan to your account, or keep traveling anonymously.
-                </p>
-                <Link
-                  href="/login"
-                  className="inline-flex items-center gap-1 rounded-full border border-ink/15 bg-white px-3.5 py-1.5 font-semibold text-forest hover:border-forest dark:border-white/15 dark:bg-dark-surface dark:text-lime dark:hover:border-lime"
-                >
-                  <Bookmark size={13} /> Sign in to save
-                </Link>
-              </div>
             </section>
           )}
         </div>
