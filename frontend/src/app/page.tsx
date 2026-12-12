@@ -109,18 +109,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Core Anonymous Planner Section */}
-      <section className="border-t border-ink/10 bg-paper py-12 dark:border-white/10 dark:bg-dark-bg/60">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-xl mx-auto mb-8">
-            <p className="text-xs font-semibold uppercase tracking-[.16em] text-forest dark:text-lime">Anonymous-First Travel Planner</p>
-            <h2 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl dark:text-dark-ink">Plan your trip in seconds</h2>
-            <p className="mt-2 text-sm text-ink/70 dark:text-dark-muted">Loaded with the verified MIT Manipal academic calendar. Drop your timetable and let Homebound find the best dates.</p>
-          </div>
-          <AnonymousPlanner />
-        </div>
-      </section>
-
       <section id="how-it-works" className="border-y border-ink/8 bg-white/55 dark:border-white/10 dark:bg-dark-surface/40">
         <div className="mx-auto max-w-7xl px-6 py-20 lg:px-10 lg:py-24">
           <div className="max-w-xl">
@@ -137,6 +125,18 @@ export default function HomePage() {
               </article>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* Core Anonymous Planner Section */}
+      <section id="planner" className="border-t border-ink/10 bg-paper py-12 dark:border-white/10 dark:bg-dark-bg/60">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-xl mx-auto mb-8">
+            <p className="text-xs font-semibold uppercase tracking-[.16em] text-forest dark:text-lime">Anonymous-First Travel Planner</p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl dark:text-dark-ink">Plan your trip in seconds</h2>
+            <p className="mt-2 text-sm text-ink/70 dark:text-dark-muted">Loaded with the verified MIT Manipal academic calendar. Drop your timetable and let Homebound find the best dates.</p>
+          </div>
+          <AnonymousPlanner />
         </div>
       </section>
 
