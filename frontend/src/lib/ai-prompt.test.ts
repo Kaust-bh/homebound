@@ -76,8 +76,10 @@ describe("AI timetable extraction prompt", () => {
     expect(prompt).toMatch(/Lab_Batch/i);
     expect(prompt).toMatch(/Original_Subgroup/i);
 
-    // Clarify in chat if needed so the final CSV has zero unresolved batches for Homebound
-    expect(prompt).toMatch(/Are you in Batch 1 or Batch 2\?/i);
+    // Extracts all labs for both batches with resolved labels; only clarifies genuinely unclear labs
+    expect(prompt).toMatch(/ALL labs for BOTH Batch 1 AND Batch 2/i);
+    expect(prompt).toMatch(/do NOT ask which batch I am in/i);
+    expect(prompt).not.toMatch(/Are you in Batch 1 or Batch 2\?/i);
     expect(prompt).toMatch(/clarif/i);
     expect(prompt).toMatch(/avoid leaving "unknown"/i);
     expect(prompt).toMatch(/Never Merge Two Batches/i);

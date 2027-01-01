@@ -45,9 +45,10 @@ export const TIMETABLE_CSV_HEADER_ROW = TIMETABLE_CSV_HEADERS.join(",");
 export function getTimetableExtractionPrompt(): string {
   return `You are an academic timetable extraction and verification assistant for MIT Manipal timetables. Extract EVERY individual class, tutorial, and lab session from the attached timetable document or image into a clean, finalized, downloadable CSV matching the exact column schema below.
 
-GOAL — CLEAN CSV READY FOR DIRECT UPLOAD:
-- The final CSV must have every lab's batch clearly resolved ("1", "2", or "both") — avoid leaving "unknown" in the CSV so the student does not have to fix or clarify lab batches on Homebound after uploading.
-- If the student's batch or any lab's batch assignment is unclear from the timetable, ask a brief, specific clarifying question in this chat FIRST, and once answered, output the finalized CSV.
+GOAL — COMPLETE, CLEAN CSV WITH ALL LABS LABELED BY BATCH:
+- Extract ALL classes and ALL labs for BOTH Batch 1 AND Batch 2 into one complete CSV — do NOT ask which batch I am in and do NOT drop either batch's labs (Homebound lets me select Batch 1 or Batch 2 on the website).
+- Every lab row in the final CSV must have a clearly resolved Lab_Batch ("1", "2", or "both") — avoid leaving "unknown" so I never have to fix lab batches after uploading.
+- Only ask a brief clarifying question in this chat if a specific lab on the timetable is genuinely unlabeled, illegible, or ambiguous, so you can resolve it before outputting the final CSV.
 
 Required CSV Header:
 ${TIMETABLE_CSV_HEADER_ROW}
@@ -59,20 +60,19 @@ Extraction Rules:
 4. 24-Hour Time (HH:MM) & Multi-Column Lab Spans: Extract Start and End in 24-hour "HH:MM" format (e.g., 09:00, 14:00, 16:30). Convert all 12-hour AM/PM times to 24-hour format. For merged lab cells spanning multiple consecutive time columns (e.g., 2 to 3 hours like 09:00-11:30, 09:00-12:00, 14:00-16:30, or 13:30-16:30), always use the FULL start time of the first spanned column to the end time of the last spanned column.
 5. Session Type: Classify each session strictly as one of: Lecture, Tutorial, Practical (or Lab), Quiz, Examination, or Assignment. Any course marked Lab, Practical, Workshop, or with a lab course code/room must be classified as "Practical".
 6. Lab Batches & Split Cells (Section, Lab_Batch, Original_Subgroup) — FOLLOW STRICTLY:
-   - Never Merge Two Batches Into One Row:
+   - Include Both Batches & Never Merge Two Batches Into One Row:
      * MIT Manipal timetables frequently show two parallel batch labs inside the same day and time slot — either separated by "/" or "|" in one cell (e.g., "OS Lab (B1) / DBMS Lab (B2)", "H1: OS Lab / H2: CN Lab"), or stacked vertically in two sub-rows (top half = Batch 1, bottom half = Batch 2).
-     * Always separate dual-batch cells and stacked sub-rows by batch so each lab session is its own clean row with the exact Day, Start, End, Room, and Lab_Batch. NEVER combine two batches' labs into one row.
-     * If a lab slot only lists one batch (the other batch has a free slot), tag it with that exact Lab_Batch ("1" or "2"), NOT "both".
+     * ALWAYS extract BOTH Batch 1 and Batch 2 labs as TWO separate CSV rows sharing the same Day, Start, and End: one row with Lab_Batch="1" and one row with Lab_Batch="2". NEVER combine two batches' labs into a single row and NEVER filter out one batch.
+     * If a lab slot only lists one batch (the other batch has a free slot), emit that single batch's row with its exact Lab_Batch ("1" or "2"), NOT "both".
    - Direct Batch Mapping:
      * Lab_Batch must be strictly one of: "1", "2", "both", or "unknown".
      * Map to "1": B1, Batch 1, Batch-1, Batch I, Lab Batch 1, 1st Batch, Group 1, G1, Subgroup 1, (1), or any section-prefixed label ending in 1 (e.g., H1, A1, C1, D1, CSE-H1).
      * Map to "2": B2, Batch 2, Batch-2, Batch II, Lab Batch 2, 2nd Batch, Group 2, G2, Subgroup 2, (2), or any section-prefixed label ending in 2 (e.g., H2, A2, C2, D2, CSE-H2).
      * Stacked sub-row rule: If a weekday row is visually split into upper and lower sub-rows for labs, read the batch label in each sub-row or the timetable's legend/roll-number key (typically top = Batch 1, bottom = Batch 2).
      * Map to "both": ALL lectures, tutorials, quizzes, and exams, plus any practical explicitly marked All, Both, Whole Section, B1 & B2, B1+B2, or H1/H2 together for the same single lab.
-   - Clarify in Chat Before Finalizing (So the Website Needs Zero Fixes):
-     * If the timetable has batch-specific labs and I have not already stated my batch, ask: "Are you in Batch 1 or Batch 2? (Or let me know if you'd like both batches included.)"
-     * Once I confirm my batch (e.g., Batch 1), include ALL shared lectures/tutorials/assessments (Lab_Batch="both") plus ONLY my batch's labs (Lab_Batch="1" or "2") so the uploaded timetable is immediately ready with no extra batch filtering needed on Homebound. If I ask for both batches, output separate rows for Batch 1 ("1") and Batch 2 ("2").
-     * If ANY lab slot is unlabeled, illegible, or genuinely ambiguous (e.g., an unlabeled split cell or missing batch tag), ask me to clarify those specific slots BEFORE generating the final CSV so there are no "unknown" entries left for me to fix on the website. Only output "unknown" if I explicitly tell you to skip clarification.
+   - When to Clarify in Chat (Only for Genuinely Unclear Labs):
+     * Do NOT ask which batch I belong to — include ALL Batch 1 and Batch 2 labs so I can switch between "All Classes", "Batch 1", and "Batch 2" on Homebound.
+     * If ANY specific lab slot is genuinely unlabeled, illegible, or ambiguous on the timetable (e.g., an unlabeled split cell or missing batch tag), ask me to clarify only those unclear slots in chat BEFORE generating the final CSV so there are no "unknown" entries left to fix on the website. Only output "unknown" if I explicitly tell you to skip clarification.
    - Section: Record the parent section from the timetable header (e.g., "Section H", "Section A"). Do not confuse "B1"/"B2" (Batch 1/Batch 2) with "Section B".
    - Original_Subgroup: Preserve the exact raw batch/subgroup label from the timetable (e.g., "B1", "B2", "H1", "H2", "Batch 1", "Group 2") whenever present. Leave empty for shared lectures/tutorials.
 7. Cross-Check Timetable Legend & Footer: Before finalizing, check any table or footnote below the grid for batch-specific room numbers, faculty names, roll-number batch definitions, and subject abbreviations, and populate Room, Faculty, Code, and Lab_Batch accordingly.
