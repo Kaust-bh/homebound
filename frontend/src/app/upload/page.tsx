@@ -361,6 +361,37 @@ export default function UploadPage() {
               </div>
             )}
 
+            {canContinue && !error && !successTarget && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-forest/20 bg-forest/5 px-4 py-3 text-xs dark:border-lime/25 dark:bg-lime/10">
+                <div className="flex items-center gap-2 font-medium text-forest dark:text-lime">
+                  <CheckCircle2 size={15} className="shrink-0" />
+                  <span>
+                    {inputMode === "text"
+                      ? parsedCsvPreview?.ok
+                        ? `CSV ready (${parsedCsvPreview.rowCount} session ${parsedCsvPreview.rowCount === 1 ? "row" : "rows"} detected). Proceed to upload & review.`
+                        : "CSV text entered. Proceed to upload & review."
+                      : `File "${file?.name}" ready. Proceed to upload & review.`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleUpload("/timetable")}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-forest px-4 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3f32] disabled:opacity-50 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
+                >
+                  {busy ? (
+                    <>
+                      <LoaderCircle size={13} className="animate-spin" /> Uploading…
+                    </>
+                  ) : (
+                    <>
+                      <UploadCloud size={13} /> Upload &amp; Proceed <ArrowRight size={13} />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             {error && (
               <p
                 role="alert"
@@ -390,32 +421,32 @@ export default function UploadPage() {
                 <button
                   type="button"
                   disabled={!canContinue || busy || Boolean(successTarget)}
-                  onClick={() => handleUpload("/timetable")}
+                  onClick={() => handleUpload("/planning")}
                   className="inline-flex items-center justify-center rounded-full border border-ink/15 bg-paper px-5 py-3 text-sm font-semibold text-ink shadow-2xs transition hover:border-forest hover:text-forest disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime dark:hover:text-lime"
                 >
                   {busy ? (
                     <>
-                      <LoaderCircle className="mr-2 animate-spin" size={16} /> Reading…
+                      <LoaderCircle className="mr-2 animate-spin" size={16} /> Uploading…
                     </>
                   ) : (
                     <>
-                      Continue to review <ArrowRight className="ml-2" size={16} />
+                      <Sparkles className="mr-2" size={15} /> Skip to Planning
                     </>
                   )}
                 </button>
                 <button
                   type="button"
                   disabled={!canContinue || busy || Boolean(successTarget)}
-                  onClick={() => handleUpload("/planning")}
+                  onClick={() => handleUpload("/timetable")}
                   className="inline-flex items-center justify-center rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
                 >
                   {busy ? (
                     <>
-                      <LoaderCircle className="mr-2 animate-spin" size={16} /> Reading…
+                      <LoaderCircle className="mr-2 animate-spin" size={16} /> Uploading…
                     </>
                   ) : (
                     <>
-                      <Sparkles className="mr-2" size={15} /> Go to Planning <ArrowRight className="ml-2" size={16} />
+                      <UploadCloud className="mr-2" size={16} /> Continue to review <ArrowRight className="ml-2" size={16} />
                     </>
                   )}
                 </button>
