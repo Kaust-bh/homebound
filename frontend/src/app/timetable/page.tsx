@@ -143,6 +143,8 @@ export default function TimetablePage() {
           setSessions(activeTt.sessions);
           if (activeTt.timetable.lab_batch === "1" || activeTt.timetable.lab_batch === "2") {
             setStudentLabBatch(activeTt.timetable.lab_batch);
+          } else {
+            setStudentLabBatch("all");
           }
         } else {
           setActiveTimetableState(null);

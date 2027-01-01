@@ -75,6 +75,7 @@ export function AnonymousPlanner() {
   const [studentLabBatch, setStudentLabBatch] = useState<"all" | "1" | "2">("all");
   const [studentSubgroup, setStudentSubgroup] = useState<string>("all");
   const [studentSection, setStudentSection] = useState<string>("");
+  const preUploadBatchSelectedRef = useRef(false);
 
   // Preferences state
   const [duration, setDuration] = useState(4);
@@ -223,17 +224,11 @@ export function AnonymousPlanner() {
         setEarliest(detectedSem.current.startDate);
         setLatest(detectedSem.current.endDate);
 
-        // Auto-detect section and subgroup if available
-        const detectedSubgroups = Array.from(
-          new Set(data.sessions.map((s) => s.subgroup).filter(Boolean)),
-        );
-        let finalSubgroup = studentSubgroup;
-        if (detectedSubgroups.length > 0 && studentSubgroup === "all") {
-          if (detectedSubgroups.length === 1) {
-            finalSubgroup = detectedSubgroups[0]!;
-            setStudentSubgroup(finalSubgroup);
-          }
-        }
+        // Keep "Your Lab Batch" defaulted to "All Classes" on CSV upload unless the user explicitly picked Batch 1/2 right before uploading
+        const finalLabBatch: "all" | "1" | "2" = preUploadBatchSelectedRef.current ? studentLabBatch : "all";
+        setStudentLabBatch(finalLabBatch);
+        setStudentSubgroup("all");
+        preUploadBatchSelectedRef.current = false;
 
         const detectedSections = Array.from(
           new Set(data.sessions.map((s) => s.parent_section).filter(Boolean)),
@@ -250,9 +245,9 @@ export function AnonymousPlanner() {
           const saved = await saveExtractedTimetable({
             institutionId: "mit_manipal",
             sessions: data.sessions,
-            labBatch: studentLabBatch !== "all" ? studentLabBatch : null,
+            labBatch: finalLabBatch !== "all" ? finalLabBatch : null,
             section: finalSection || null,
-            subgroup: finalSubgroup !== "all" ? finalSubgroup : null,
+            subgroup: null,
           });
           setActiveTimetableId(saved.timetable.id);
           setActiveSemesterId(saved.timetable.semester_id);
@@ -674,7 +669,11 @@ export function AnonymousPlanner() {
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setStudentLabBatch("1")}
+                        onClick={() => {
+                          preUploadBatchSelectedRef.current = true;
+                          setStudentLabBatch("1");
+                          setStudentSubgroup("all");
+                        }}
                         className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                           studentLabBatch === "1"
                             ? "bg-forest text-lime shadow-2xs"
@@ -685,7 +684,11 @@ export function AnonymousPlanner() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setStudentLabBatch("2")}
+                        onClick={() => {
+                          preUploadBatchSelectedRef.current = true;
+                          setStudentLabBatch("2");
+                          setStudentSubgroup("all");
+                        }}
                         className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                           studentLabBatch === "2"
                             ? "bg-forest text-lime shadow-2xs"
@@ -696,7 +699,11 @@ export function AnonymousPlanner() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setStudentLabBatch("all")}
+                        onClick={() => {
+                          preUploadBatchSelectedRef.current = false;
+                          setStudentLabBatch("all");
+                          setStudentSubgroup("all");
+                        }}
                         className={`rounded-xl px-3.5 py-1.5 text-xs transition ${
                           studentLabBatch === "all"
                             ? "border-2 border-forest bg-forest/5 font-semibold text-forest dark:border-lime dark:text-lime"

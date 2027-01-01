@@ -199,22 +199,6 @@ export function TimetablePreview({
     return Array.from(batches).sort();
   }, [sessions]);
 
-  // Original subgroup labels mapped to Batch 1 and Batch 2 (e.g. H1/H2)
-  const originalSubgroupLabels = useMemo(() => {
-    let b1Label = "";
-    let b2Label = "";
-    sessions.forEach((s) => {
-      const sg = s.original_subgroup || s.subgroup || "";
-      if ((s.lab_batch === "1" || sg.endsWith("1")) && !b1Label && sg) {
-        b1Label = sg;
-      }
-      if ((s.lab_batch === "2" || sg.endsWith("2")) && !b2Label && sg) {
-        b2Label = sg;
-      }
-    });
-    return { b1: b1Label, b2: b2Label };
-  }, [sessions]);
-
   // Practicals with missing or ambiguous batch information
   const ambiguousPracticals = useMemo(() => {
     return sessions.filter(
@@ -767,7 +751,7 @@ export function TimetablePreview({
                 type="button"
                 onClick={() => {
                   onLabBatchChange?.("1");
-                  onSubgroupChange?.(originalSubgroupLabels.b1 || "1");
+                  onSubgroupChange?.("all");
                 }}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                   studentLabBatch === "1"
@@ -781,7 +765,7 @@ export function TimetablePreview({
                 type="button"
                 onClick={() => {
                   onLabBatchChange?.("2");
-                  onSubgroupChange?.(originalSubgroupLabels.b2 || "2");
+                  onSubgroupChange?.("all");
                 }}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                   studentLabBatch === "2"
