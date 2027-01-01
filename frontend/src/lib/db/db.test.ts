@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import "fake-indexeddb/auto";
+import { detectSemester } from "../planning";
 import {
   addSession,
   clearAllLocalData,
@@ -123,11 +124,15 @@ describe("Homebound V3.0 Phase 1: Local-First IndexedDB Persistence", () => {
 
   describe("Semester Management & Isolation", () => {
     it("creates and activates a default semester", async () => {
+      const expected = detectSemester().current;
       const sem = await createOrGetActiveSemester({ institutionId: "mit_manipal" });
       expect(sem.id).toBeDefined();
       expect(sem.institution_id).toBe("mit_manipal");
       expect(sem.is_active).toBe(true);
-      expect(sem.academic_year).toBe("2026-27");
+      expect(sem.academic_year).toBe(expected.academicYear);
+      expect(sem.semester_type).toBe(expected.semester);
+      expect(sem.start_date).toBe(expected.startDate);
+      expect(sem.end_date).toBe(expected.endDate);
 
       const active = await getActiveSemester("mit_manipal");
       expect(active?.id).toBe(sem.id);

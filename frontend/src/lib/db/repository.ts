@@ -8,7 +8,8 @@ import {
   SessionRecord,
   TimetableRecord,
 } from "./schema";
-import { SessionDraft } from "@/lib/extraction";
+import { SessionDraft } from "../extraction";
+import { detectSemester } from "../planning";
 
 export class ConcurrencyError extends Error {
   constructor(message: string = "The timetable was modified by another operation.") {
@@ -269,18 +270,21 @@ export async function createOrGetActiveSemester(params: {
   if (existing) return existing;
 
   const now = new Date().toISOString();
-  const isMit = targetInstitutionId === "mit_manipal";
+  const detected = detectSemester().current;
 
-  const defaultName = isMit ? "Odd Semester 2026-27" : "Fall Semester 2026-27";
-  const defaultStartDate = isMit ? "2026-07-18" : "2026-07-20";
-  const defaultEndDate = isMit ? "2026-11-28" : "2026-12-05";
+  const defaultName =
+    detected.semester === "even"
+      ? `Even Semester ${detected.academicYear}`
+      : `Odd Semester ${detected.academicYear}`;
+  const defaultStartDate = detected.startDate;
+  const defaultEndDate = detected.endDate;
 
   const newSemester: SemesterRecord = {
     id: generateId(),
     institution_id: targetInstitutionId,
     name: params.name || defaultName,
-    academic_year: params.academicYear || "2026-27",
-    semester_type: params.semesterType || "odd",
+    academic_year: params.academicYear || detected.academicYear,
+    semester_type: params.semesterType || detected.semester,
     start_date: params.startDate || defaultStartDate,
     end_date: params.endDate || defaultEndDate,
     is_active: true,

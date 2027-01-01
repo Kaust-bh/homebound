@@ -128,12 +128,19 @@ export function AnonymousPlanner() {
           setStudentSubgroup(saved.timetable.subgroup);
         }
 
-        // Restore saved preferences
+        // Restore saved preferences (skip stale dates from a previous semester)
         const savedPrefs = await getPreferences(saved.timetable.semester_id);
         if (savedPrefs) {
+          const currentSemStart = detectSemester().current.startDate;
           if (savedPrefs.duration_days) setDuration(savedPrefs.duration_days);
-          if (savedPrefs.earliest_departure) setEarliest(savedPrefs.earliest_departure);
-          if (savedPrefs.latest_return) setLatest(savedPrefs.latest_return);
+          if (
+            savedPrefs.earliest_departure &&
+            savedPrefs.latest_return &&
+            savedPrefs.latest_return >= currentSemStart
+          ) {
+            setEarliest(savedPrefs.earliest_departure);
+            setLatest(savedPrefs.latest_return);
+          }
           if (savedPrefs.excluded_dates) setExcluded(savedPrefs.excluded_dates);
           if (typeof savedPrefs.block_on_exams === "boolean") setBlockOnExams(savedPrefs.block_on_exams);
         }

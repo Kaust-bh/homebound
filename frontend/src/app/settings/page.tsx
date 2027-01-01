@@ -48,8 +48,8 @@ export default function SettingsPage() {
   // Create semester form state
   const [showCreateSemester, setShowCreateSemester] = useState(false);
   const [newSemName, setNewSemName] = useState("");
-  const [newSemStart, setNewSemStart] = useState("2027-01-05");
-  const [newSemEnd, setNewSemEnd] = useState("2027-05-15");
+  const [newSemStart, setNewSemStart] = useState("2027-01-04");
+  const [newSemEnd, setNewSemEnd] = useState("2027-06-26");
 
   // Import state
   const [importJsonText, setImportJsonText] = useState("");

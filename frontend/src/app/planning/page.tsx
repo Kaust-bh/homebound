@@ -31,6 +31,7 @@ import {
   optimizeAnonymous,
 } from "@/lib/anonymous";
 import {
+  detectSemester,
   enumerateDates,
   formatIndianDate,
   formatIndianDateRange,
@@ -60,10 +61,11 @@ export default function PlanningPage() {
   const [calendar, setCalendar] = useState<CentralCalendar | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Preference state
+  // Preference state (default to current detected semester, e.g. Even Semester 2026-27 in 2027)
+  const initialDetectedSemester = useMemo(() => detectSemester().current, []);
   const [duration, setDuration] = useState(4);
-  const [earliest, setEarliest] = useState("2026-07-18");
-  const [latest, setLatest] = useState("2026-11-28");
+  const [earliest, setEarliest] = useState(initialDetectedSemester.startDate);
+  const [latest, setLatest] = useState(initialDetectedSemester.endDate);
   const [blockOnExams, setBlockOnExams] = useState(true);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [excludedDraft, setExcludedDraft] = useState("");
@@ -98,12 +100,20 @@ export default function PlanningPage() {
           setCalendar(null);
         }
 
-        const calStart = cal?.start_date || (inst.id === "mit_manipal" ? "2026-07-18" : "2026-07-20");
-        const calEnd = cal?.end_date || (inst.id === "mit_manipal" ? "2026-11-28" : "2026-12-05");
-        const semStart = sem?.start_date && sem.start_date >= calStart ? sem.start_date : calStart;
-        const semEnd = sem?.end_date || calEnd;
-        setEarliest(semStart);
-        setLatest(semEnd);
+        const detected = detectSemester(cal).current;
+        const calStart = cal?.start_date || "2026-07-18";
+        const calEnd = cal?.end_date || "2027-06-26";
+        const hasCurrentSemesterDates = Boolean(
+          sem?.start_date && sem?.end_date && sem.end_date >= detected.startDate,
+        );
+        const defaultStart = hasCurrentSemesterDates
+          ? (sem!.start_date >= calStart ? sem!.start_date : calStart)
+          : (detected.startDate >= calStart ? detected.startDate : calStart);
+        const defaultEnd = hasCurrentSemesterDates
+          ? (sem!.end_date <= calEnd ? sem!.end_date : calEnd)
+          : (detected.endDate <= calEnd ? detected.endDate : calEnd);
+        setEarliest(defaultStart);
+        setLatest(defaultEnd);
 
         if (sem) {
           const activeTt = await getActiveTimetable(sem.id);
@@ -115,12 +125,20 @@ export default function PlanningPage() {
             }
           }
 
-          // Load saved preferences if any
+          // Load saved preferences if they fall in the current/upcoming term (skip stale past-semester dates)
           const savedPrefs = await getPreferences(sem.id);
           if (savedPrefs) {
             if (savedPrefs.duration_days) setDuration(savedPrefs.duration_days);
-            if (savedPrefs.earliest_departure) setEarliest(savedPrefs.earliest_departure);
-            if (savedPrefs.latest_return) setLatest(savedPrefs.latest_return);
+            if (
+              savedPrefs.earliest_departure &&
+              savedPrefs.latest_return &&
+              savedPrefs.latest_return >= detected.startDate &&
+              savedPrefs.earliest_departure >= calStart &&
+              savedPrefs.latest_return <= calEnd
+            ) {
+              setEarliest(savedPrefs.earliest_departure);
+              setLatest(savedPrefs.latest_return);
+            }
             if (savedPrefs.excluded_dates) setExcluded(savedPrefs.excluded_dates);
             if (savedPrefs.block_on_exams !== undefined) setBlockOnExams(savedPrefs.block_on_exams);
           }
@@ -172,12 +190,10 @@ export default function PlanningPage() {
     };
 
     const errors = validateTripPreferences(prefs);
-    const semStart = activeSemester?.start_date && activeSemester.start_date >= (calendar?.start_date || "2026-07-18")
-      ? activeSemester.start_date
-      : (calendar?.start_date || "2026-07-18");
-    const semEnd = activeSemester?.end_date || calendar?.end_date || "2026-11-28";
-    if (earliest < semStart || latest > semEnd) {
-      errors.push(`Select dates inside the academic calendar (${formatIndianDateRange(semStart, semEnd)}).`);
+    const calStart = calendar?.start_date || "2026-07-18";
+    const calEnd = calendar?.end_date || "2027-06-26";
+    if (earliest < calStart || latest > calEnd) {
+      errors.push(`Select dates inside the academic calendar (${formatIndianDateRange(calStart, calEnd)}).`);
     }
 
     setFieldErrors(errors);
@@ -269,7 +285,9 @@ export default function PlanningPage() {
                 Travel Recommendations
               </h1>
               <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
-                {activeSemester?.name || "Odd Semester 2026-27"} ·{" "}
+                {(activeSemester?.end_date && activeSemester.end_date >= initialDetectedSemester.startDate
+                  ? activeSemester.name
+                  : initialDetectedSemester.label)} ·{" "}
                 {activeTimetable ? `${activeTimetable.name} (${sessions.length} classes)` : "No active timetable"}
               </p>
             </div>

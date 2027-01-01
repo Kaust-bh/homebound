@@ -271,7 +271,7 @@ export default function TimetablePage() {
                 Weekly Timetable Review
               </h1>
               <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
-                {activeSemester?.name || "Odd Semester 2026-27"} · MIT Manipal
+                {activeSemester?.name || "Even Semester 2026-27"} · MIT Manipal
               </p>
             </div>
 

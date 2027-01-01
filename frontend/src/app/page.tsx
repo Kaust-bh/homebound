@@ -55,7 +55,7 @@ export default function HomePage() {
                 <CalendarDays size={21} />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="font-semibold text-ink dark:text-dark-ink">Thu, 17/10/26 <span className="px-1 text-ink/70 dark:text-dark-muted">→</span> Mon, 21/10/26</p>
+                <p className="font-semibold text-ink dark:text-dark-ink">Thu, 18/02/27 <span className="px-1 text-ink/70 dark:text-dark-muted">→</span> Mon, 22/02/27</p>
                 <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">4 nights at home</p>
               </div>
               <ArrowDownRight size={18} className="text-forest dark:text-lime" />
@@ -74,7 +74,7 @@ export default function HomePage() {
             <div className="mt-6 border-t border-ink/8 pt-5 dark:border-white/10">
               <div className="mb-3 flex items-center justify-between text-xs">
                 <span className="font-medium text-ink/65 dark:text-dark-muted">A week at a glance</span>
-                <span className="text-ink/70 dark:text-dark-muted">October 2026</span>
+                <span className="text-ink/70 dark:text-dark-muted">February 2027</span>
               </div>
               <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] text-ink/70 dark:text-dark-muted">
                 {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <span key={`${d}${i}`} className="pb-1">{d}</span>)}
@@ -84,14 +84,14 @@ export default function HomePage() {
                   <span
                     key={i}
                     className={`grid aspect-square place-items-center rounded-lg text-[11px] ${
-                      i >= 9 && i <= 13
+                      i >= 10 && i <= 14
                         ? "bg-forest text-white shadow-sm dark:bg-lime dark:text-forest font-semibold"
-                        : i === 8 || i === 14
+                        : i === 9 || i === 15
                         ? "bg-lime/60 text-ink dark:bg-forest/60 dark:text-lime"
                         : "text-ink/65 dark:text-dark-muted"
                     }`}
                   >
-                    {i + 7}
+                    {i + 8}
                   </span>
                 ))}
               </div>
