@@ -1,6 +1,7 @@
 "use client";
 
 import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
@@ -70,8 +71,8 @@ export function AnonymousPlanner() {
   // Workflow steps: 1 = upload, 2 = review, 3 = preferences, 4 = results
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
-  // Timetable upload & review state
-  const [uploadMode, setUploadMode] = useState<"file" | "text">("file");
+  // Timetable upload & review state (default to pasting CSV text)
+  const [uploadMode, setUploadMode] = useState<"file" | "text">("text");
   const [csvText, setCsvText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -764,29 +765,13 @@ export function AnonymousPlanner() {
                 {/* AI Timetable helper integration */}
                 <AiTimetableHelper />
 
-                {/* Input Mode Toggle: Upload File vs Paste CSV Text */}
+                {/* Input Mode Toggle: Paste CSV Text (default) vs Upload File */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="tablist"
                     aria-label="Timetable input method"
                     className="inline-flex rounded-xl border border-ink/10 bg-paper p-1 dark:border-white/10 dark:bg-dark-subtle"
                   >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={uploadMode === "file"}
-                      onClick={() => {
-                        setUploadMode("file");
-                        setUploadError("");
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                        uploadMode === "file"
-                          ? "bg-forest text-lime shadow-2xs"
-                          : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
-                      }`}
-                    >
-                      <UploadCloud size={14} /> Upload File
-                    </button>
                     <button
                       type="button"
                       role="tab"
@@ -802,6 +787,22 @@ export function AnonymousPlanner() {
                       }`}
                     >
                       <ClipboardPaste size={14} /> Paste CSV Text
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={uploadMode === "file"}
+                      onClick={() => {
+                        setUploadMode("file");
+                        setUploadError("");
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                        uploadMode === "file"
+                          ? "bg-forest text-lime shadow-2xs"
+                          : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                      }`}
+                    >
+                      <UploadCloud size={14} /> Upload File
                     </button>
                   </div>
 
@@ -829,6 +830,14 @@ export function AnonymousPlanner() {
                     </div>
                   )}
                 </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,.xlsx,.pdf"
+                  className="hidden"
+                  onChange={onFileInputChange}
+                />
 
                 {uploadMode === "file" ? (
                   /* Dropzone */
@@ -858,13 +867,6 @@ export function AnonymousPlanner() {
                     <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
                       CSV format · up to 10 MB · processed completely statelessly
                     </p>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".csv,.xlsx,.pdf"
-                      className="hidden"
-                      onChange={onFileInputChange}
-                    />
                   </div>
                 ) : (
                   /* Paste CSV Text Area */
@@ -919,10 +921,20 @@ export function AnonymousPlanner() {
             )}
 
             {step > 1 && file && (
-              <div className="mt-4 flex items-center gap-3 rounded-xl border border-ink/10 bg-paper p-3 text-xs dark:border-white/10 dark:bg-dark-subtle">
-                <FileSpreadsheet size={16} className="text-forest dark:text-lime" />
-                <span className="font-medium text-ink dark:text-dark-ink">{file.name}</span>
-                <span className="text-ink/80 dark:text-dark-muted">({sessions.length} sessions parsed)</span>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-forest/20 bg-forest/5 p-3.5 text-xs dark:border-lime/25 dark:bg-lime/10">
+                <div className="flex items-center gap-2.5">
+                  <FileSpreadsheet size={16} className="text-forest dark:text-lime" />
+                  <span className="font-semibold text-ink dark:text-dark-ink">{file.name}</span>
+                  <span className="text-ink/75 dark:text-dark-muted">
+                    ({sessions.length} sessions parsed &amp; saved on device)
+                  </span>
+                </div>
+                <Link
+                  href="/planning"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-forest px-4 py-1.5 font-semibold text-white shadow-2xs transition hover:bg-[#1b3b2e] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#d4eca4]"
+                >
+                  <Sparkles size={13} /> Open Planning Tab <ArrowRight size={13} />
+                </Link>
               </div>
             )}
           </section>
@@ -935,7 +947,7 @@ export function AnonymousPlanner() {
                 step === 2 ? "border-forest dark:border-forest/50" : "border-ink/10 opacity-95 dark:border-white/10"
               }`}
             >
-              <div className="flex items-start justify-between gap-3 mb-6">
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
                 <div className="flex items-center gap-3">
                   <span className="grid h-8 w-8 place-items-center rounded-full bg-forest text-xs font-bold text-white dark:bg-lime dark:text-forest">
                     2
@@ -945,20 +957,28 @@ export function AnonymousPlanner() {
                       Review &amp; confirm your classes
                     </h3>
                     <p className="text-xs text-ink/70 dark:text-dark-muted">
-                      Verify your extracted sessions before optimization. Interactive weekly grid, daily tabs, and subgroup selection.
+                      Verify your extracted sessions below, or jump straight to the full Planning tab for calendar views and Flight Discovery.
                     </p>
                   </div>
                 </div>
 
-                {step > 2 && (
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    className="text-xs font-semibold text-forest hover:underline dark:text-lime"
+                <div className="flex items-center gap-2.5">
+                  <Link
+                    href="/planning"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-forest/30 bg-forest/5 px-3.5 py-1.5 text-xs font-semibold text-forest transition hover:bg-forest hover:text-white dark:border-lime/35 dark:bg-lime/10 dark:text-lime dark:hover:bg-lime dark:hover:text-dark-bg"
                   >
-                    Edit sessions
-                  </button>
-                )}
+                    <Sparkles size={13} /> Go to Planning Tab <ArrowRight size={13} />
+                  </Link>
+                  {step > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="text-xs font-semibold text-forest hover:underline dark:text-lime"
+                    >
+                      Edit sessions
+                    </button>
+                  )}
+                </div>
               </div>
 
               {step === 2 && (

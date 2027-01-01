@@ -2,7 +2,7 @@
 
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building, CheckCircle2, ClipboardPaste, FileSpreadsheet, LoaderCircle, UploadCloud, Users } from "lucide-react";
+import { ArrowRight, Building, CheckCircle2, ClipboardPaste, FileSpreadsheet, LoaderCircle, Sparkles, UploadCloud, Users } from "lucide-react";
 import Link from "next/link";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -13,14 +13,14 @@ import { getActiveInstitution, InstitutionRecord, saveExtractedTimetable } from 
 
 export default function UploadPage() {
   const router = useRouter();
-  const [inputMode, setInputMode] = useState<"file" | "text">("file");
+  const [inputMode, setInputMode] = useState<"file" | "text">("text");
   const [file, setFile] = useState<File | null>(null);
   const [csvText, setCsvText] = useState("");
   const [selectedBatch, setSelectedBatch] = useState<"1" | "2" | "skip">("skip");
   const [activeInstitution, setActiveInstitution] = useState<InstitutionRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
+  const [successTarget, setSuccessTarget] = useState<"/timetable" | "/planning" | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -52,7 +52,9 @@ export default function UploadPage() {
   }
 
   function onInputChange(event: ChangeEvent<HTMLInputElement>) {
-    acceptFile(event.target.files?.[0]);
+    const next = event.target.files?.[0];
+    if (next) setInputMode("file");
+    acceptFile(next);
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
@@ -76,7 +78,7 @@ export default function UploadPage() {
     }
   }
 
-  async function handleUpload() {
+  async function handleUpload(destination: "/timetable" | "/planning" = "/timetable") {
     let targetFile = file;
     let timetableName = file ? file.name.replace(/\.[^/.]+$/, "") : "Pasted Timetable";
 
@@ -110,10 +112,10 @@ export default function UploadPage() {
         sessions: extracted.sessions,
       });
 
-      setSuccess(true);
+      setSuccessTarget(destination);
       setTimeout(() => {
-        router.push("/timetable");
-      }, 700);
+        router.push(destination);
+      }, 600);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -221,29 +223,13 @@ export default function UploadPage() {
           </div>
 
           <div className="mt-5 rounded-2xl border border-ink/10 bg-white p-5 sm:p-6 shadow-xs dark:border-white/10 dark:bg-dark-surface">
-            {/* Input Mode Tabs: Upload File vs Paste CSV Text */}
+            {/* Input Mode Tabs: Paste CSV Text (default) vs Upload File */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label="Timetable input method"
                 className="inline-flex rounded-xl border border-ink/10 bg-paper p-1 dark:border-white/10 dark:bg-dark-subtle"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={inputMode === "file"}
-                  onClick={() => {
-                    setInputMode("file");
-                    setError("");
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                    inputMode === "file"
-                      ? "bg-forest text-lime shadow-2xs"
-                      : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
-                  }`}
-                >
-                  <UploadCloud size={14} /> Upload File
-                </button>
                 <button
                   type="button"
                   role="tab"
@@ -259,6 +245,22 @@ export default function UploadPage() {
                   }`}
                 >
                   <ClipboardPaste size={14} /> Paste CSV Text
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inputMode === "file"}
+                  onClick={() => {
+                    setInputMode("file");
+                    setError("");
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    inputMode === "file"
+                      ? "bg-forest text-lime shadow-2xs"
+                      : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                  }`}
+                >
+                  <UploadCloud size={14} /> Upload File
                 </button>
               </div>
 
@@ -287,6 +289,8 @@ export default function UploadPage() {
               )}
             </div>
 
+            <input ref={input} type="file" accept=".pdf,.xlsx,.csv" className="hidden" onChange={onInputChange} />
+
             {inputMode === "file" ? (
               <>
                 <div
@@ -307,7 +311,6 @@ export default function UploadPage() {
                     Drop your timetable here, or <span className="text-forest underline dark:text-lime">browse</span>
                   </p>
                   <p className="mt-1.5 text-xs text-ink/70 dark:text-dark-muted">PDF, XLSX or CSV · up to 10 MB</p>
-                  <input ref={input} type="file" accept=".pdf,.xlsx,.csv" className="hidden" onChange={onInputChange} />
                 </div>
 
                 {file && (
@@ -367,34 +370,56 @@ export default function UploadPage() {
               </p>
             )}
 
-            {success && (
+            {successTarget && (
               <div
                 role="status"
                 className="mt-4 flex items-center gap-2 rounded-xl border border-forest/30 bg-forest/10 px-4 py-3 text-xs font-semibold text-forest dark:border-lime/30 dark:bg-lime/20 dark:text-lime"
               >
-                <CheckCircle2 size={16} /> Saved locally! Opening your timetable review…
+                <CheckCircle2 size={16} />{" "}
+                {successTarget === "/planning"
+                  ? "Saved locally! Opening Planning…"
+                  : "Saved locally! Opening your timetable review…"}
               </div>
             )}
 
             <div className="mt-5 flex flex-col-reverse gap-3 border-t border-ink/8 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-white/10">
               <p className="text-xs leading-5 text-ink/70 dark:text-dark-muted">
-                Your file is processed in memory and saved to your device. No student account or registration required.
+                Your timetable is processed in memory and saved to your device. No account required.
               </p>
-              <button
-                disabled={!canContinue || busy || success}
-                onClick={handleUpload}
-                className="inline-flex items-center justify-center rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
-              >
-                {busy ? (
-                  <>
-                    <LoaderCircle className="mr-2 animate-spin" size={16} /> Reading document…
-                  </>
-                ) : (
-                  <>
-                    Continue to review <ArrowRight className="ml-2" size={16} />
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={!canContinue || busy || Boolean(successTarget)}
+                  onClick={() => handleUpload("/timetable")}
+                  className="inline-flex items-center justify-center rounded-full border border-ink/15 bg-paper px-5 py-3 text-sm font-semibold text-ink shadow-2xs transition hover:border-forest hover:text-forest disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime dark:hover:text-lime"
+                >
+                  {busy ? (
+                    <>
+                      <LoaderCircle className="mr-2 animate-spin" size={16} /> Reading…
+                    </>
+                  ) : (
+                    <>
+                      Continue to review <ArrowRight className="ml-2" size={16} />
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canContinue || busy || Boolean(successTarget)}
+                  onClick={() => handleUpload("/planning")}
+                  className="inline-flex items-center justify-center rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
+                >
+                  {busy ? (
+                    <>
+                      <LoaderCircle className="mr-2 animate-spin" size={16} /> Reading…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="mr-2" size={15} /> Go to Planning <ArrowRight className="ml-2" size={16} />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
