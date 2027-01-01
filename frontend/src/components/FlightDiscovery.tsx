@@ -39,6 +39,8 @@ import { getPreferences, saveFlightPreferences } from "@/lib/db";
 
 interface FlightDiscoveryProps {
   recommendation: AnonymousRecommendation;
+  recommendations?: AnonymousRecommendation[];
+  onSelectRecommendation?: (rank: number) => void;
   sessions: SessionDraft[];
   institutionId?: string;
   semesterId?: string;
@@ -48,6 +50,8 @@ interface FlightDiscoveryProps {
 
 export function FlightDiscovery({
   recommendation,
+  recommendations = [],
+  onSelectRecommendation,
   sessions,
   institutionId = "mit_manipal",
   semesterId,
@@ -77,14 +81,14 @@ export function FlightDiscovery({
   // Disclaimer modal or expanded details
   const [showExternalWarning, setShowExternalWarning] = useState(false);
 
-  // Sync dates when the parent selected recommendation changes
+  // Sync outbound & return dates strictly with the selected top travel window
   useEffect(() => {
     setOutboundDate(recommendation.departure_date);
     setReturnDate(recommendation.return_date);
     setEditedImpact(null);
     setRecalcError("");
     setValidationErrors([]);
-  }, [recommendation.departure_date, recommendation.return_date]);
+  }, [recommendation.rank, recommendation.departure_date, recommendation.return_date]);
 
   // Restore saved airport preferences from IndexedDB
   useEffect(() => {
@@ -364,6 +368,46 @@ export function FlightDiscovery({
           </p>
         </div>
       </div>
+
+      {/* Top Travel Windows Quick Selector */}
+      {recommendations.length > 0 && (
+        <div className="mt-5 rounded-2xl border border-ink/8 bg-paper/70 p-3.5 dark:border-white/8 dark:bg-dark-subtle/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink/75 dark:text-dark-muted">
+              Top Travel Windows
+            </span>
+            <span className="text-[11px] text-ink/65 dark:text-dark-muted">
+              Dates synced to Option {recommendation.rank} ({formatIndianDateRange(recommendation.departure_date, recommendation.return_date)})
+            </span>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {recommendations.map((rec) => {
+              const isActive = rec.rank === recommendation.rank && !datesModified;
+              return (
+                <button
+                  key={rec.rank}
+                  type="button"
+                  onClick={() => {
+                    onSelectRecommendation?.(rec.rank);
+                    setOutboundDate(rec.departure_date);
+                    setReturnDate(rec.return_date);
+                    setEditedImpact(null);
+                    setRecalcError("");
+                    setValidationErrors([]);
+                  }}
+                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    isActive
+                      ? "bg-forest text-lime shadow-2xs"
+                      : "border border-ink/10 bg-white text-ink/80 hover:border-forest hover:text-forest dark:border-white/10 dark:bg-dark-surface dark:text-dark-muted dark:hover:border-lime dark:hover:text-lime"
+                  }`}
+                >
+                  Option {rec.rank}: {formatIndianDate(rec.departure_date).slice(0, 5)} → {formatIndianDate(rec.return_date).slice(0, 5)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Flight Dates & Cabin Class */}
       <div className="mt-6 grid gap-6 sm:grid-cols-3">

@@ -226,3 +226,23 @@ export function detectSemester(
     },
   };
 }
+
+export const DEFAULT_EVEN_SEMESTER_LATEST_RETURN = "2027-05-01";
+
+/**
+ * Returns default Earliest Departure and Latest Return dates for Trip Preferences.
+ * For Even Semester 2026-27, defaults Latest Return to 1 May 2027 (prior to end-semester break)
+ * while still allowing users to manually pick dates up to the full academic calendar end.
+ */
+export function getDefaultTripDateRange(sem: SemesterInfo): { startDate: string; endDate: string } {
+  if (sem.semester === "even" && sem.academicYear === "2026-27") {
+    return {
+      startDate: sem.startDate,
+      endDate: DEFAULT_EVEN_SEMESTER_LATEST_RETURN,
+    };
+  }
+  return {
+    startDate: sem.startDate,
+    endDate: sem.endDate,
+  };
+}

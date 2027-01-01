@@ -36,6 +36,7 @@ import {
   enumerateDates,
   formatIndianDate,
   formatIndianDateRange,
+  getDefaultTripDateRange,
   TripPreferencesInput,
   validateTripPreferences,
 } from "@/lib/planning";
@@ -62,11 +63,15 @@ export default function PlanningPage() {
   const [calendar, setCalendar] = useState<CentralCalendar | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Preference state (default to current detected semester, e.g. Even Semester 2026-27 in 2027)
+  // Preference state (default to current detected semester; Even Semester defaults Latest Return to 2027-05-01)
   const initialDetectedSemester = useMemo(() => detectSemester().current, []);
+  const initialDefaultRange = useMemo(
+    () => getDefaultTripDateRange(initialDetectedSemester),
+    [initialDetectedSemester],
+  );
   const [duration, setDuration] = useState(4);
-  const [earliest, setEarliest] = useState(initialDetectedSemester.startDate);
-  const [latest, setLatest] = useState(initialDetectedSemester.endDate);
+  const [earliest, setEarliest] = useState(initialDefaultRange.startDate);
+  const [latest, setLatest] = useState(initialDefaultRange.endDate);
   const [blockOnExams, setBlockOnExams] = useState(true);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [excludedDraft, setExcludedDraft] = useState("");
@@ -102,17 +107,11 @@ export default function PlanningPage() {
         }
 
         const detected = detectSemester(cal).current;
+        const defaultRange = getDefaultTripDateRange(detected);
         const calStart = cal?.start_date || "2026-07-18";
         const calEnd = cal?.end_date || "2027-06-26";
-        const hasCurrentSemesterDates = Boolean(
-          sem?.start_date && sem?.end_date && sem.end_date >= detected.startDate,
-        );
-        const defaultStart = hasCurrentSemesterDates
-          ? (sem!.start_date >= calStart ? sem!.start_date : calStart)
-          : (detected.startDate >= calStart ? detected.startDate : calStart);
-        const defaultEnd = hasCurrentSemesterDates
-          ? (sem!.end_date <= calEnd ? sem!.end_date : calEnd)
-          : (detected.endDate <= calEnd ? detected.endDate : calEnd);
+        const defaultStart = defaultRange.startDate >= calStart ? defaultRange.startDate : calStart;
+        const defaultEnd = defaultRange.endDate <= calEnd ? defaultRange.endDate : calEnd;
         setEarliest(defaultStart);
         setLatest(defaultEnd);
 
@@ -823,6 +822,8 @@ export default function PlanningPage() {
                             {/* Flight Discovery Section powered by Skyscanner */}
                             <FlightDiscovery
                               recommendation={selectedRecommendation}
+                              recommendations={result.recommendations}
+                              onSelectRecommendation={(rank) => setSelectedId(rank)}
                               sessions={sessions}
                               institutionId={activeInstitution?.id || "mit_manipal"}
                               semesterId={activeSemester?.id}

@@ -9,7 +9,7 @@ import {
   TimetableRecord,
 } from "./schema";
 import { SessionDraft } from "../extraction";
-import { detectSemester } from "../planning";
+import { detectSemester, getDefaultTripDateRange } from "../planning";
 
 export class ConcurrencyError extends Error {
   constructor(message: string = "The timetable was modified by another operation.") {
@@ -201,6 +201,63 @@ export async function ensureDefaultInstitution(): Promise<InstitutionRecord> {
 // Semester Operations
 // ============================================================================
 
+/**
+ * Automatically upgrade the legacy auto-seeded "Odd Semester 2026-27" (18/07/26 - 28/11/26)
+ * record in-place to "Even Semester 2026-27" once the Even Semester is active,
+ * preserving the semester ID so uploaded timetables and history stay intact.
+ */
+function isLegacyAutoSeededOddSemester(sem: SemesterRecord): boolean {
+  return (
+    sem.name === "Odd Semester 2026-27" &&
+    sem.start_date === "2026-07-18" &&
+    sem.end_date === "2026-11-28"
+  );
+}
+
+async function upgradeLegacySemesterIfNeeded(institutionId: string): Promise<void> {
+  const detected = detectSemester().current;
+  if (detected.semester !== "even" || detected.academicYear !== "2026-27") return;
+
+  const defaultRange = getDefaultTripDateRange(detected);
+  const now = new Date().toISOString();
+  const isAvailable = await isStorageAvailable();
+
+  if (!isAvailable) {
+    const list = Array.from(memoryStore.semesters.values()).filter(
+      (s) => s.institution_id === institutionId,
+    );
+    if (list.length === 1 && isLegacyAutoSeededOddSemester(list[0])) {
+      const legacy = list[0];
+      memoryStore.semesters.set(legacy.id, {
+        ...legacy,
+        name: `Even Semester ${detected.academicYear}`,
+        academic_year: detected.academicYear,
+        semester_type: "even",
+        start_date: defaultRange.startDate,
+        end_date: defaultRange.endDate,
+        updated_at: now,
+      });
+    }
+    return;
+  }
+
+  const db = getDatabase();
+  const list = await db.semesters
+    .where("institution_id")
+    .equals(institutionId)
+    .toArray();
+  if (list.length === 1 && isLegacyAutoSeededOddSemester(list[0])) {
+    await db.semesters.update(list[0].id, {
+      name: `Even Semester ${detected.academicYear}`,
+      academic_year: detected.academicYear,
+      semester_type: "even",
+      start_date: defaultRange.startDate,
+      end_date: defaultRange.endDate,
+      updated_at: now,
+    });
+  }
+}
+
 export async function getActiveSemester(
   institutionId?: string,
 ): Promise<SemesterRecord | null> {
@@ -209,6 +266,8 @@ export async function getActiveSemester(
     const activeInst = await getActiveInstitution();
     targetInstitutionId = activeInst.id;
   }
+
+  await upgradeLegacySemesterIfNeeded(targetInstitutionId);
 
   const isAvailable = await isStorageAvailable();
   if (!isAvailable) {
@@ -236,6 +295,8 @@ export async function listSemesters(
     const activeInst = await getActiveInstitution();
     targetInstitutionId = activeInst.id;
   }
+
+  await upgradeLegacySemesterIfNeeded(targetInstitutionId);
 
   const isAvailable = await isStorageAvailable();
   if (!isAvailable) {
@@ -271,13 +332,14 @@ export async function createOrGetActiveSemester(params: {
 
   const now = new Date().toISOString();
   const detected = detectSemester().current;
+  const defaultRange = getDefaultTripDateRange(detected);
 
   const defaultName =
     detected.semester === "even"
       ? `Even Semester ${detected.academicYear}`
       : `Odd Semester ${detected.academicYear}`;
-  const defaultStartDate = detected.startDate;
-  const defaultEndDate = detected.endDate;
+  const defaultStartDate = defaultRange.startDate;
+  const defaultEndDate = defaultRange.endDate;
 
   const newSemester: SemesterRecord = {
     id: generateId(),
@@ -352,12 +414,13 @@ export async function createSemester(params: {
   const now = new Date().toISOString();
   const id = generateId();
 
+  const detected = detectSemester().current;
   const newSemester: SemesterRecord = {
     id,
     institution_id: institutionId,
     name: params.name,
-    academic_year: params.academicYear || "2026-27",
-    semester_type: params.semesterType || "odd",
+    academic_year: params.academicYear || detected.academicYear,
+    semester_type: params.semesterType || detected.semester,
     start_date: params.startDate,
     end_date: params.endDate,
     is_active: true,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import "fake-indexeddb/auto";
-import { detectSemester } from "../planning";
+import { detectSemester, getDefaultTripDateRange } from "../planning";
 import {
   addSession,
   clearAllLocalData,
@@ -125,17 +125,44 @@ describe("Homebound V3.0 Phase 1: Local-First IndexedDB Persistence", () => {
   describe("Semester Management & Isolation", () => {
     it("creates and activates a default semester", async () => {
       const expected = detectSemester().current;
+      const expectedRange = getDefaultTripDateRange(expected);
       const sem = await createOrGetActiveSemester({ institutionId: "mit_manipal" });
       expect(sem.id).toBeDefined();
       expect(sem.institution_id).toBe("mit_manipal");
       expect(sem.is_active).toBe(true);
       expect(sem.academic_year).toBe(expected.academicYear);
       expect(sem.semester_type).toBe(expected.semester);
-      expect(sem.start_date).toBe(expected.startDate);
-      expect(sem.end_date).toBe(expected.endDate);
+      expect(sem.start_date).toBe(expectedRange.startDate);
+      expect(sem.end_date).toBe(expectedRange.endDate);
 
       const active = await getActiveSemester("mit_manipal");
       expect(active?.id).toBe(sem.id);
+    });
+
+    it("automatically upgrades legacy auto-seeded Odd Semester 2026-27 in-place during Even Semester 2026-27", async () => {
+      const now = new Date().toISOString();
+      await db.semesters.add({
+        id: "legacy-odd-sem",
+        institution_id: "mit_manipal",
+        name: "Odd Semester 2026-27",
+        academic_year: "2026-27",
+        semester_type: "odd",
+        start_date: "2026-07-18",
+        end_date: "2026-11-28",
+        is_active: true,
+        created_at: now,
+        updated_at: now,
+      });
+
+      const active = await getActiveSemester("mit_manipal");
+      const current = detectSemester().current;
+      expect(active?.id).toBe("legacy-odd-sem");
+      if (current.semester === "even" && current.academicYear === "2026-27") {
+        expect(active?.name).toBe("Even Semester 2026-27");
+        expect(active?.semester_type).toBe("even");
+        expect(active?.start_date).toBe("2027-01-04");
+        expect(active?.end_date).toBe("2027-05-01");
+      }
     });
 
     it("isolates multiple semesters and allows switching active semester", async () => {

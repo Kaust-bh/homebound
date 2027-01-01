@@ -50,6 +50,7 @@ import {
   formatIndianDate,
   formatIndianDateRange,
   formatIndianDateWithWeekday,
+  getDefaultTripDateRange,
   SemesterType,
   TripPreferencesInput,
   validateTripPreferences,
@@ -62,7 +63,9 @@ export function AnonymousPlanner() {
   const [calendarError, setCalendarError] = useState("");
 
   // Semester detection & selection (Phase 5)
-  const [selectedSemester, setSelectedSemester] = useState<SemesterType>("odd");
+  const [selectedSemester, setSelectedSemester] = useState<SemesterType>(
+    () => detectSemester().current.semester,
+  );
 
   // Workflow steps: 1 = upload, 2 = review, 3 = preferences, 4 = results
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -179,9 +182,10 @@ export function AnonymousPlanner() {
       .then((data) => {
         setCalendar(data);
         const info = detectSemester(data);
+        const defaultRange = getDefaultTripDateRange(info.current);
         setSelectedSemester(info.current.semester);
-        setEarliest(info.current.startDate);
-        setLatest(info.current.endDate);
+        setEarliest(defaultRange.startDate);
+        setLatest(defaultRange.endDate);
       })
       .catch((err) => {
         setCalendarError(
@@ -197,12 +201,13 @@ export function AnonymousPlanner() {
     loadSavedDataFromDb();
   }, []);
 
-  // When user switches semester toggle, update dates to match that semester's boundaries
+  // When user switches semester toggle, update dates to match that semester's default range
   function handleSemesterToggle(sem: SemesterType) {
     setSelectedSemester(sem);
     const target = semesterInfo.available[sem];
-    setEarliest(target.startDate);
-    setLatest(target.endDate);
+    const defaultRange = getDefaultTripDateRange(target);
+    setEarliest(defaultRange.startDate);
+    setLatest(defaultRange.endDate);
   }
 
   // Handle CSV file selection and immediate in-memory parsing
@@ -232,9 +237,10 @@ export function AnonymousPlanner() {
 
         // Detect semester based on timetable session dates if available
         const detectedSem = detectSemester(calendar, data.sessions);
+        const defaultRange = getDefaultTripDateRange(detectedSem.current);
         setSelectedSemester(detectedSem.current.semester);
-        setEarliest(detectedSem.current.startDate);
-        setLatest(detectedSem.current.endDate);
+        setEarliest(defaultRange.startDate);
+        setLatest(defaultRange.endDate);
 
         // Keep "Your Lab Batch" defaulted to "All Classes" on CSV upload unless the user explicitly picked Batch 1/2 right before uploading
         const finalLabBatch: "all" | "1" | "2" = preUploadBatchSelectedRef.current ? studentLabBatch : "all";

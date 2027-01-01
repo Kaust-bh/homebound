@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_EVEN_SEMESTER_LATEST_RETURN,
   detectSemester,
   enumerateDates,
   formatIndianDate,
   formatIndianDateRange,
   formatIndianDateWithWeekday,
+  getDefaultTripDateRange,
   validateTripPreferences,
 } from "./planning";
 
@@ -66,6 +68,11 @@ describe("MIT Manipal semester detection", () => {
     expect(res.current.academicYear).toBe("2026-27");
     expect(res.current.startDate).toBe("2027-01-04");
     expect(res.current.endDate).toBe("2027-06-26");
+
+    const defaultTripRange = getDefaultTripDateRange(res.current);
+    expect(defaultTripRange.startDate).toBe("2027-01-04");
+    expect(defaultTripRange.endDate).toBe(DEFAULT_EVEN_SEMESTER_LATEST_RETURN);
+    expect(defaultTripRange.endDate).toBe("2027-05-01");
   });
 
   it("infers semester from timetable session dates over current date", () => {
