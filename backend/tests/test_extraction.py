@@ -288,3 +288,113 @@ def test_extraction_with_section_lab_batch_and_original_subgroup() -> None:
     # Lab 4: Unknown batch, emits ambiguous_lab_batch warning
     assert s4.lab_batch == "unknown"
     assert any(w.code == "ambiguous_lab_batch" for w in result.warnings)
+
+
+def test_zero_input_batch_resolution_across_llm_output_variations() -> None:
+    """LLMs emit varied MIT Manipal batch labels (B1/B2 under Section H, Group 1/2, Batch I/II, H1/H2 with unknown Lab_Batch)."""
+    csv_text = (
+        "Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup\n"
+        "Operating Systems Lab,CSL202,Monday,14:00,16:30,Practical,Lab 1,Dr. Rao,Section H,1,B1\n"
+        "Database Lab,CSL203,Monday,14:00,16:30,Practical,Lab 2,Dr. Shah,Section H,2,B2\n"
+        "Networks Lab,CSL204,Tuesday,09:00,11:30,Practical,Lab 3,Dr. Nair,Section H,unknown,H1\n"
+        "Algorithms Lab (H2),CSL205,Tuesday,14:00,16:30,Practical,Lab 4,Dr. Nair,Section H,,\n"
+        "Microprocessors Lab,CSL206,Wednesday,14:00,16:30,Practical,Lab 1,Dr. Iyer,Section H,Batch I,Group 1\n"
+        "Embedded Lab,CSL207,Wednesday,14:00,16:30,Practical,Lab 2,Dr. Iyer,Section H,Batch II,Group 2\n"
+        "Common Workshop,ME101,Thursday,14:00,16:30,Practical,Workshop 1,Dr. Das,Section H,B1 & B2,\n"
+        "Unlabeled Lab,CSL299,Friday,14:00,16:30,Practical,Lab 1,Dr. Sen,Section H,,\n"
+    )
+    result = extract_file("llm_variations.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
+    assert len(result.sessions) == 8
+
+    # B1/B2 under Section H must NOT trigger false section conflict with Section B
+    assert result.sessions[0].lab_batch == "1"
+    assert result.sessions[0].parent_section == "Section H"
+    assert not result.sessions[0].warnings
+
+    assert result.sessions[1].lab_batch == "2"
+    assert result.sessions[1].parent_section == "Section H"
+    assert not result.sessions[1].warnings
+
+    # Even if LLM wrote Lab_Batch="unknown", Original_Subgroup="H1" resolves automatically to "1"
+    assert result.sessions[2].lab_batch == "1"
+    assert result.sessions[2].original_subgroup == "H1"
+    assert not result.sessions[2].warnings
+
+    # Subject tag "(H2)" with blank batch columns resolves automatically to "2"
+    assert result.sessions[3].lab_batch == "2"
+    assert result.sessions[3].original_subgroup == "H2"
+    assert not result.sessions[3].warnings
+
+    # Roman numerals Batch I / Batch II + Group 1 / Group 2
+    assert result.sessions[4].lab_batch == "1"
+    assert result.sessions[5].lab_batch == "2"
+    assert not result.sessions[4].warnings
+    assert not result.sessions[5].warnings
+
+    # Explicit shared lab "B1 & B2" -> "both"
+    assert result.sessions[6].lab_batch == "both"
+    assert not result.sessions[6].warnings
+
+    # Truly unlabeled lab in "Lab 1" room MUST NOT confuse "Lab 1" room with Batch 1
+    assert result.sessions[7].lab_batch == "unknown"
+
+
+def test_dual_batch_combined_csv_row_and_grid_cell_auto_split() -> None:
+    """Combined dual-batch lab cells like 'OS Lab (B1) / DBMS Lab (B2)' automatically split into Batch 1 and Batch 2 rows."""
+    csv_text = (
+        "Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup\n"
+        "OS Lab (B1) / DBMS Lab (B2),CSL201 / CSL202,Tuesday,14:00,16:30,Practical,Lab 1 / Lab 2,Dr. A / Dr. B,Section H,1/2,B1/B2\n"
+        "AI/ML Lab (B1),CSL203,Wednesday,14:00,16:30,Practical,Lab 3,Dr. C,Section H,1,B1\n"
+    )
+    result = extract_file("combined_labs.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
+    assert len(result.sessions) == 3
+
+    s1, s2, s3 = result.sessions
+    assert s1.subject == "OS Lab"
+    assert s1.subject_code == "CSL201"
+    assert s1.room == "Lab 1"
+    assert s1.faculty == "Dr. A"
+    assert s1.lab_batch == "1"
+    assert s1.original_subgroup == "B1"
+    assert not s1.warnings
+
+    assert s2.subject == "DBMS Lab"
+    assert s2.subject_code == "CSL202"
+    assert s2.room == "Lab 2"
+    assert s2.faculty == "Dr. B"
+    assert s2.lab_batch == "2"
+    assert s2.original_subgroup == "B2"
+    assert not s2.warnings
+
+    # "AI/ML Lab (B1)" has a slash inside the subject name, NOT two batches -> must stay 1 session
+    assert s3.subject == "AI/ML Lab (B1)"
+    assert s3.lab_batch == "1"
+    assert not s3.warnings
+
+
+def test_staggered_same_course_labs_on_same_day_do_not_flag_timing_discrepancy() -> None:
+    """Batch 1 morning lab and Batch 2 afternoon lab for the same course on the same day must not trigger Pass-2 timing warnings."""
+    csv_text = (
+        "Subject,Code,Day,Start,End,Type,Room,Faculty,Section,Lab_Batch,Original_Subgroup\n"
+        "Data Structures Lab,CSL102,Tuesday,09:00,11:30,Practical,Lab 1,Dr. Rao,Section H,1,H1\n"
+        "Data Structures Lab,CSL102,Tuesday,14:00,16:30,Practical,Lab 1,Dr. Rao,Section H,2,H2\n"
+    )
+    result = extract_file("staggered_labs.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
+    assert len(result.sessions) == 2
+    assert result.sessions[0].lab_batch == "1"
+    assert result.sessions[1].lab_batch == "2"
+    assert not any(w.code == "discrepancy_flagged" for w in result.warnings)
+
+
+def test_matrix_grid_dual_batch_lab_cell_splits_cleanly() -> None:
+    """Matrix grid cell containing 'H1: Networks Lab / H2: OS Lab' splits into Batch 1 and Batch 2 without warnings."""
+    csv_text = (
+        "Time,Monday,Tuesday\n"
+        "14:00-16:30,H1: Networks Lab / H2: OS Lab,Algorithms Lecture\n"
+    )
+    result = extract_file("matrix_dual_batch.csv", csv_text.encode("utf-8"), ExtractionKind.TIMETABLE)
+    monday_sessions = [s for s in result.sessions if s.day == Weekday.MONDAY]
+    assert len(monday_sessions) == 2
+    assert {s.lab_batch for s in monday_sessions} == {"1", "2"}
+    assert not any(w.code == "shared_cell_time" for w in result.warnings)
+    assert not any(w.code == "ambiguous_lab_batch" for w in result.warnings)

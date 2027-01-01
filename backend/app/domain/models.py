@@ -98,14 +98,29 @@ class AcademicSession(BaseModel):
         # Normalize explicit lab_batch if string
         if isinstance(lab_batch, str):
             norm_lb = lab_batch.strip().lower()
-            if norm_lb in ("1", "batch 1", "batch-1", "b1"):
+            if norm_lb in ("1", "batch 1", "batch-1", "b1", "g1", "group 1", "group-1", "batch i", "batch-i", "1st batch", "i"):
                 data["lab_batch"] = "1"
-            elif norm_lb in ("2", "batch 2", "batch-2", "b2"):
+            elif norm_lb in ("2", "batch 2", "batch-2", "b2", "g2", "group 2", "group-2", "batch ii", "batch-ii", "2nd batch", "ii"):
                 data["lab_batch"] = "2"
-            elif norm_lb in ("both", "all", "all batches", "shared"):
+            elif norm_lb in ("both", "all", "all batches", "shared", "whole class", "whole section"):
                 data["lab_batch"] = "both"
             elif norm_lb in ("unknown", "unspecified", "tbd"):
                 data["lab_batch"] = "unknown"
+            else:
+                import re
+                lb_m = re.search(
+                    r"\b(?:[a-z]?1\s*(?:&|\+|and|/)\s*[a-z]?2)\b|\b(?:batch|group|sub-?group)\s*[:#-]?\s*(1|2|ii|i)\b|\b([a-z])([12])\b",
+                    norm_lb,
+                    re.IGNORECASE,
+                )
+                if lb_m:
+                    if lb_m.group(1):
+                        tok = lb_m.group(1).lower()
+                        data["lab_batch"] = "2" if tok in ("2", "ii") else "1"
+                    elif lb_m.group(3):
+                        data["lab_batch"] = lb_m.group(3)
+                    else:
+                        data["lab_batch"] = "both"
 
         # Derive from subgroup or batch if lab_batch not explicitly set
         effective_sg = original_subgroup or subgroup or batch
@@ -118,19 +133,27 @@ class AcademicSession(BaseModel):
                     if session_type == SessionType.LECTURE or session_type == "lecture":
                         data["lab_batch"] = "both"
             else:
-                # MIT Manipal pattern like H1, A1, B1, Batch 1
+                # MIT Manipal patterns: H1, H2, A1, A2, B1, B2, G1, G2, Batch 1, Group 2, Batch I/II
                 import re
-                m = re.search(r"\b([A-Z])?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", sg_clean, re.IGNORECASE)
-                if m:
-                    digit = m.group(2) or m.group(3)
-                    data["lab_batch"] = digit
-                    if not data.get("original_subgroup"):
-                        data["original_subgroup"] = sg_clean
-                    letter = m.group(1)
-                    if letter and not parent_section:
-                        data["parent_section"] = f"Section {letter.upper()}"
-                elif sg_clean.lower() in ("both", "all", "whole class"):
+                if re.search(r"\b(?:both|all(?:\s+batches)?|whole\s+(?:class|section)|[a-z]?1\s*(?:&|\+|and|/)\s*[a-z]?2)\b", sg_clean, re.IGNORECASE):
                     data["lab_batch"] = "both"
+                else:
+                    m = re.search(
+                        r"\b(?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(1|2|ii|i)\b|\b([A-Z])?([12])\b",
+                        sg_clean,
+                        re.IGNORECASE,
+                    )
+                    if m:
+                        if m.group(1):
+                            tok = m.group(1).lower()
+                            data["lab_batch"] = "2" if tok in ("2", "ii") else "1"
+                        else:
+                            data["lab_batch"] = m.group(3)
+                        if not data.get("original_subgroup"):
+                            data["original_subgroup"] = sg_clean
+                        letter = m.group(2)
+                        if letter and letter.upper() not in ("B", "G") and not parent_section:
+                            data["parent_section"] = f"Section {letter.upper()}"
 
         # Auto-set original_subgroup if subgroup is provided
         if subgroup and not data.get("original_subgroup"):

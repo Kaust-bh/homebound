@@ -39,6 +39,21 @@ ROOM_RE = re.compile(r"\b(?:room|rm|venue)\s*[:#-]?\s*([A-Z0-9-]+)\b", re.IGNORE
 FACULTY_RE = re.compile(r"\b(?:faculty|teacher|instructor)\s*[:#-]?\s*([A-Z .'-]+)", re.IGNORECASE)
 BATCH_RE = re.compile(r"\b(?:batch|section|group|subgroup)\s*[:#-]?\s*([A-Z0-9-]+)\b", re.IGNORECASE)
 SUBGROUP_EXPLICIT_RE = re.compile(r"\b([A-Z][1-9])\b", re.IGNORECASE)  # e.g. H1, H2, A1, B2
+UNIVERSAL_BATCH_LETTERS = frozenset({"B", "G"})
+ROOM_STRIP_RE = re.compile(r"\b(?:room|rm|venue|hall|lab)\s*[:#-]?\s*[A-Z0-9-]+\b", re.IGNORECASE)
+BOTH_BATCHES_RE = re.compile(
+    r"\b(?:both|all(?:\s+batches)?|shared|whole\s+(?:class|section)|"
+    r"(?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(?:1\s*(?:&|\+|and|/)\s*2|i\s*(?:&|\+|and|/)\s*ii)|"
+    r"[a-z]?1\s*(?:&|\+|and|/)\s*[a-z]?2)\b",
+    re.IGNORECASE,
+)
+EXPLICIT_BATCH_WORD_RE = re.compile(
+    r"\b(?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(1|2|ii|i)\b|"
+    r"\b(1st|2nd)\s*(?:lab\s*)?(?:batch|group|sub-?group)\b|"
+    r"\b[bg]\s*[-:]?\s*([12])\b",
+    re.IGNORECASE,
+)
+SECTION_SUBGROUP_BATCH_RE = re.compile(r"\b([A-Z])([12])\b", re.IGNORECASE)
 SECTION_EXPLICIT_RE = re.compile(
     r"\b(?:section|sec)\s*[:#-]?\s*([A-Z0-9]+)\b|\b(?:CSE|IT|CCE|ECE|EEE|MECH|CIVIL|AIML|DSE)\s+([A-Z])\b",
     re.IGNORECASE,
@@ -245,11 +260,13 @@ def _reconcile_and_verify(
     reconciled: list[SessionDraft] = []
     warnings: list[ExtractionWarning] = []
 
-    # Map Pass 2 by (day, normalized_subject or code)
-    pass2_map: dict[tuple[object, str], SessionDraft] = {}
+    # Map Pass 2 by (day, normalized_subject or code, lab_batch) so parallel/staggered batches of the same course never collide
+    pass2_map: dict[tuple[object, str, Optional[str]], SessionDraft] = {}
+    pass2_fallback_map: dict[tuple[object, str], SessionDraft] = {}
     for p2 in pass2_sessions:
-        key = (p2.day, (p2.subject_code or p2.subject or "").casefold())
-        pass2_map[key] = p2
+        subj_key = (p2.subject_code or p2.subject or "").casefold()
+        pass2_map[(p2.day, subj_key, p2.lab_batch)] = p2
+        pass2_fallback_map.setdefault((p2.day, subj_key), p2)
 
     for s in pass1_sessions:
         session_warnings: list[str] = list(s.warnings)
@@ -290,16 +307,23 @@ def _reconcile_and_verify(
                     confidence = "medium"
 
         # 4. Independent cross-verification with Pass 2
-        p2_key = (s.day, (s.subject_code or s.subject or "").casefold())
-        matching_p2 = pass2_map.get(p2_key)
+        subj_key = (s.subject_code or s.subject or "").casefold()
+        matching_p2 = pass2_map.get((s.day, subj_key, s.lab_batch))
+        if matching_p2 is None and s.lab_batch not in ("1", "2"):
+            matching_p2 = pass2_fallback_map.get((s.day, subj_key))
         if matching_p2:
-            # Check for timing discrepancy
-            if matching_p2.start_time and s.start_time and matching_p2.start_time != s.start_time:
+            # Check for timing discrepancy (skip if Pass 2 matched a different batch)
+            different_batches = (
+                s.lab_batch in ("1", "2")
+                and matching_p2.lab_batch in ("1", "2")
+                and s.lab_batch != matching_p2.lab_batch
+            )
+            if not different_batches and matching_p2.start_time and s.start_time and matching_p2.start_time != s.start_time:
                 msg = f"Timing discrepancy between extraction passes ({s.start_time} vs {matching_p2.start_time}). Confirm exact time."
                 session_warnings.append(msg)
                 warnings.append(ExtractionWarning(code="discrepancy_flagged", message=msg, source=s.source))
                 confidence = "low"
-            elif matching_p2.subgroup and not s.subgroup:
+            elif not different_batches and matching_p2.subgroup and not s.subgroup:
                 # Recover subgroup from Pass 2 if found with high certainty
                 s = s.model_copy(
                     update={
@@ -350,8 +374,7 @@ def _long_row_to_drafts(
 ) -> tuple[list[SessionDraft], list[ExtractionWarning]]:
     value = lambda key: row.cells[header[key]].strip() if key in header and header[key] < len(row.cells) else ""
     subject_text = value("subject")
-    code = value("code") or _first_match(CODE_RE, subject_text)
-    subject = re.sub(r"\s+", " ", subject_text).strip()
+    code_text = value("code")
     day = parse_weekday(value("day")) if value("day") else None
     date_value = value("date")
     parsed_date = _parse_iso_date(date_value) if date_value else None
@@ -362,10 +385,91 @@ def _long_row_to_drafts(
     type_value = value("type")
     session_type = classify_session_type(type_value or subject_text)
 
+    room_text = value("room")
+    faculty_text = value("faculty")
     batch_text = value("batch")
     section_text = value("section")
     lab_batch_text = value("lab_batch")
     original_sg_text = value("original_subgroup")
+
+    # Auto-split combined dual-batch lab rows (e.g. "OS Lab (B1) / DBMS Lab (B2)" or "H1: OS Lab / H2: CN Lab")
+    dual_clauses = _split_dual_batch_clause(subject_text)
+    if not dual_clauses and session_type == SessionType.PRACTICAL:
+        # Also split when a single lab has dual batch metadata (e.g. "1/2", "B1/B2", "H1/H2") paired with split rooms
+        dual_meta = _split_dual_batch_label(lab_batch_text or original_sg_text or batch_text)
+        room_parts = _split_slash_pair(room_text)
+        if dual_meta and room_parts:
+            dual_clauses = [
+                (subject_text, dual_meta[0][0], dual_meta[0][1]),
+                (subject_text, dual_meta[1][0], dual_meta[1][1]),
+            ]
+
+    if dual_clauses:
+        code_parts = _split_slash_pair(code_text)
+        room_parts = _split_slash_pair(room_text)
+        faculty_parts = _split_slash_pair(faculty_text)
+        sg_parts = _split_slash_pair(original_sg_text)
+        drafts: list[SessionDraft] = []
+        all_warnings: list[ExtractionWarning] = []
+        effective_type = session_type or SessionType.PRACTICAL
+
+        for idx, (clause_subject, clause_batch, clause_sg) in enumerate(dual_clauses):
+            clean_subject = _strip_batch_tag_from_subject(clause_subject) or clause_subject.strip()
+            part_code = (code_parts[idx] if code_parts else code_text) or _first_match(CODE_RE, clause_subject)
+            part_room = (room_parts[idx] if room_parts else room_text) or None
+            part_faculty = (faculty_parts[idx] if faculty_parts else faculty_text) or None
+            part_sg = clause_sg or (sg_parts[idx] if sg_parts else "")
+
+            parent_section, subgroup, lab_batch, original_subgroup, conflicts = _extract_section_and_subgroup(
+                clause_subject,
+                batch_val=part_sg,
+                lab_batch_val=clause_batch,
+                original_sg_val=part_sg,
+                section_val=section_text,
+                session_type=effective_type,
+            )
+
+            notes: list[str] = []
+            if conflicts:
+                notes.extend(conflicts)
+            if not clean_subject:
+                notes.append("Subject could not be identified.")
+            if day is None and parsed_date is None:
+                notes.append("A valid day or ISO date is required.")
+            if start is None:
+                notes.append("Start time is missing or could not be parsed.")
+            if end is None:
+                notes.append("End time is missing or could not be parsed.")
+
+            draft = SessionDraft(
+                id=f"session-{row.row or 1}-{idx + 1}",
+                subject=clean_subject or None,
+                subject_code=part_code or None,
+                session_type=effective_type,
+                day=day,
+                date=parsed_date,
+                start_time=start.isoformat() if start else None,
+                end_time=end.isoformat() if end else None,
+                room=part_room,
+                faculty=part_faculty,
+                batch=part_sg or None,
+                parent_section=parent_section,
+                subgroup=subgroup,
+                lab_batch=lab_batch,
+                original_subgroup=original_subgroup,
+                confidence="medium" if notes else "high",
+                source=_source(row, " | ".join(row.cells)),
+                warnings=notes,
+            )
+            drafts.append(draft)
+            all_warnings.extend(
+                ExtractionWarning(code="incomplete_session", message=note, source=draft.source) for note in notes
+            )
+        return drafts, all_warnings
+
+    code = code_text or _first_match(CODE_RE, subject_text)
+    subject = re.sub(r"\s+", " ", subject_text).strip()
+
     parent_section, subgroup, lab_batch, original_subgroup, conflicts = _extract_section_and_subgroup(
         subject_text,
         batch_val=batch_text,
@@ -375,7 +479,7 @@ def _long_row_to_drafts(
         session_type=session_type,
     )
 
-    notes: list[str] = []
+    notes = []
     if conflicts:
         notes.extend(conflicts)
     if not subject:
@@ -398,8 +502,8 @@ def _long_row_to_drafts(
         date=parsed_date,
         start_time=start.isoformat() if start else None,
         end_time=end.isoformat() if end else None,
-        room=value("room") or None,
-        faculty=value("faculty") or None,
+        room=room_text or None,
+        faculty=faculty_text or None,
         batch=batch_text or None,
         parent_section=parent_section,
         subgroup=subgroup,
@@ -429,7 +533,18 @@ def _grid_cell_to_drafts(
                 source=_source(row, text),
             )
         )
-    if len(chunks) > 1 and len(times) == 1:
+    drafts = []
+    for chunk_index, chunk in enumerate(chunks):
+        start, end = times[min(chunk_index, len(times) - 1)] if times else (None, None)
+        draft, draft_warnings = _build_draft(chunk, weekday, None, start, end, _source(row, text))
+        drafts.append(draft)
+        warnings.extend(draft_warnings)
+
+    is_parallel_batch_split = (
+        len(drafts) == 2
+        and {d.lab_batch for d in drafts} == {"1", "2"}
+    )
+    if len(chunks) > 1 and len(times) == 1 and not is_parallel_batch_split:
         warnings.append(
             ExtractionWarning(
                 code="shared_cell_time",
@@ -437,12 +552,6 @@ def _grid_cell_to_drafts(
                 source=_source(row, text),
             )
         )
-    drafts = []
-    for chunk_index, chunk in enumerate(chunks):
-        start, end = times[min(chunk_index, len(times) - 1)] if times else (None, None)
-        draft, draft_warnings = _build_draft(chunk, weekday, None, start, end, _source(row, text))
-        drafts.append(draft)
-        warnings.extend(draft_warnings)
     return drafts, warnings
 
 
@@ -502,6 +611,134 @@ def _build_draft(
     ]
 
 
+def _parse_batch_number(
+    value: str,
+    *,
+    allow_bare_digit: bool = False,
+    allow_section_letter: bool = True,
+) -> Optional[str]:
+    """Deterministically resolve a batch/subgroup string to '1', '2', 'both', or None."""
+    if not value or not value.strip():
+        return None
+
+    cleaned = ROOM_STRIP_RE.sub(" ", value).strip()
+    lower = cleaned.lower()
+
+    if BOTH_BATCHES_RE.search(cleaned):
+        return "both"
+
+    if allow_bare_digit:
+        if lower in ("1", "i", "1st", "first"):
+            return "1"
+        if lower in ("2", "ii", "2nd", "second"):
+            return "2"
+
+    explicit = EXPLICIT_BATCH_WORD_RE.search(cleaned)
+    if explicit:
+        tok = (explicit.group(1) or explicit.group(2) or explicit.group(3) or "").lower()
+        if tok in ("1", "i", "1st"):
+            return "1"
+        if tok in ("2", "ii", "2nd"):
+            return "2"
+
+    if allow_section_letter:
+        sg = SECTION_SUBGROUP_BATCH_RE.search(cleaned)
+        if sg:
+            return sg.group(2)
+
+    return None
+
+
+def _extract_subgroup_token(text: str) -> Optional[str]:
+    """Extract the original batch/subgroup token (e.g. 'H1', 'B2', 'Batch 1', 'Group 2') from a text snippet."""
+    cleaned = ROOM_STRIP_RE.sub(" ", text).strip()
+    if not cleaned:
+        return None
+
+    named = re.search(
+        r"\b((?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(?:[12]|ii|i))\b",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if named:
+        return re.sub(r"\s+", " ", named.group(1)).strip()
+
+    sg = SECTION_SUBGROUP_BATCH_RE.search(cleaned)
+    if sg:
+        return sg.group(0).upper()
+
+    return None
+
+
+def _split_slash_pair(value: str) -> Optional[tuple[str, str]]:
+    if not value or not value.strip():
+        return None
+    parts = [p.strip() for p in re.split(r"\s*(?:/|\|)\s*", value.strip()) if p.strip()]
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return None
+
+
+def _split_dual_batch_label(value: str) -> Optional[list[tuple[str, Optional[str]]]]:
+    """Split a dual-batch label like '1/2', 'B1/B2', 'H1/H2' into [('1', 'B1'), ('2', 'B2')]."""
+    pair = _split_slash_pair(value)
+    if not pair:
+        return None
+    b_left = _parse_batch_number(pair[0], allow_bare_digit=True, allow_section_letter=True)
+    b_right = _parse_batch_number(pair[1], allow_bare_digit=True, allow_section_letter=True)
+    if {b_left, b_right} == {"1", "2"}:
+        sg_left = _extract_subgroup_token(pair[0]) or (pair[0] if not pair[0].isdigit() else None)
+        sg_right = _extract_subgroup_token(pair[1]) or (pair[1] if not pair[1].isdigit() else None)
+        return [(b_left, sg_left), (b_right, sg_right)]
+    return None
+
+
+def _split_dual_batch_clause(text: str) -> Optional[list[tuple[str, str, Optional[str]]]]:
+    """Split a combined dual-batch lab cell/subject such as 'OS Lab (B1) / DBMS Lab (B2)' or 'H1: OS Lab / H2: CN Lab'."""
+    if not text or not text.strip():
+        return None
+
+    for sep in (r"\s*\|\s*", r"\s*/\s*", r"\n+"):
+        parts = [p.strip(" -\t") for p in re.split(sep, text.strip()) if p.strip(" -\t")]
+        if len(parts) != 2:
+            continue
+        b_left = _parse_batch_number(parts[0], allow_bare_digit=False, allow_section_letter=True)
+        b_right = _parse_batch_number(parts[1], allow_bare_digit=False, allow_section_letter=True)
+        if {b_left, b_right} == {"1", "2"}:
+            return [
+                (parts[0], b_left, _extract_subgroup_token(parts[0])),
+                (parts[1], b_right, _extract_subgroup_token(parts[1])),
+            ]
+    return None
+
+
+def _strip_batch_tag_from_subject(value: str) -> str:
+    """Remove leading/trailing batch tags like '(B1)', '[H2]', 'H1:', '- Batch 1' from a split lab subject."""
+    cleaned = value.strip()
+    # Leading label: "H1: OS Lab", "B1 - OS Lab", "Batch 1: OS Lab"
+    cleaned = re.sub(
+        r"^(?:(?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(?:[12]|ii|i)|[A-Za-z][12])\s*[:\-–—]\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # Parenthesized/bracketed tag: "(B1)", "(H2)", "(Batch 1)", "[Group 2]"
+    cleaned = re.sub(
+        r"\s*[\(\[]\s*(?:(?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(?:[12]|ii|i)|[A-Za-z][12])\s*[\)\]]",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # Trailing dash tag: "OS Lab - B1", "OS Lab - Batch 2"
+    cleaned = re.sub(
+        r"\s*[:\-–—]\s*(?:(?:lab\s*)?(?:batch|group|sub-?group)\s*[:#-]?\s*(?:[12]|ii|i)|[A-Za-z][12])\s*$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", cleaned).strip(" -:/")
+
+
 def _extract_section_and_subgroup(
     raw_text: str,
     batch_val: str = "",
@@ -516,17 +753,24 @@ def _extract_section_and_subgroup(
     # 1. Determine original_subgroup
     original_subgroup = original_sg_val.strip() if original_sg_val else None
     if not original_subgroup:
+        # Check batch_val first, then raw_text (avoiding room tokens like "Lab 1" or "Room 101")
+        search_target = f"{batch_val} {ROOM_STRIP_RE.sub(' ', raw_text)}".strip()
         sg_named = re.search(
-            r"\b(?:batch|subgroup|sub-group)\s*[:#-]?\s*([A-Z0-9-]+)\b|\bgroup\s*[:#-]?\s*([A-Z0-9-]+)\b",
-            f"{batch_val} {raw_text}",
+            r"\b(?:(?:lab\s*)?(?:batch|subgroup|sub-group)\s*[:#-]?\s*([A-Z0-9-]+)|group\s*[:#-]?\s*([A-Z0-9-]+))\b",
+            search_target,
             re.IGNORECASE,
         )
         if sg_named:
             original_subgroup = (sg_named.group(1) or sg_named.group(2)).upper()
         else:
-            sg_std = SUBGROUP_EXPLICIT_RE.search(f"{batch_val} {raw_text}")
-            if sg_std:
+            sg_std = SUBGROUP_EXPLICIT_RE.search(search_target)
+            if sg_std and (session_type == SessionType.PRACTICAL or batch_val.strip()):
                 original_subgroup = sg_std.group(0).upper()
+        if not original_subgroup and lab_batch_val and lab_batch_val.strip():
+            # Preserve subgroup token if LLM placed e.g. "H1" or "B2" into Lab_Batch column
+            tok = _extract_subgroup_token(lab_batch_val)
+            if tok:
+                original_subgroup = tok
 
     # 2. Determine parent_section
     parent_section = None
@@ -543,61 +787,75 @@ def _extract_section_and_subgroup(
                     if len(parent_section) == 1:
                         parent_section = f"Section {parent_section}"
                     break
-        elif original_subgroup and len(original_subgroup) >= 2 and original_subgroup[0].isalpha() and original_subgroup[1].isdigit():
+        elif (
+            original_subgroup
+            and len(original_subgroup) == 2
+            and original_subgroup[0].isalpha()
+            and original_subgroup[1].isdigit()
+            and original_subgroup[0].upper() not in UNIVERSAL_BATCH_LETTERS
+        ):
             # E.g. subgroup 'H1' or 'A2' implies parent section 'Section H' or 'Section A'
+            # Generic batch/group prefixes ('B1'/'B2', 'G1'/'G2') do NOT imply Section B / Section G.
             parent_section = f"Section {original_subgroup[0].upper()}"
 
-    # Check for section conflict: Section A vs H1/H2
+    # Check for section conflict: Section A vs H1/H2 (skip generic B1/B2 and G1/G2 labels)
     if parent_section and original_subgroup:
         sec_m = re.search(r"\b(?:Section\s+)?([A-Z])\b", parent_section, re.IGNORECASE)
         os_m = re.search(r"^([A-Z])[12]$", original_subgroup, re.IGNORECASE)
         if sec_m and os_m:
             sec_letter = sec_m.group(1).upper()
             os_letter = os_m.group(1).upper()
-            if sec_letter != os_letter:
+            if os_letter not in UNIVERSAL_BATCH_LETTERS and sec_letter != os_letter:
                 conflicts.append(
                     f"Conflicting section metadata: Section '{sec_letter}' vs subgroup '{original_subgroup}'. Marked for manual review."
                 )
 
-    # 3. Determine lab_batch ("1", "2", "both", "unknown")
-    lab_batch = None
+    # 3. Determine lab_batch ("1", "2", "both", "unknown") deterministically without requiring extra user input
+    lab_batch: Optional[str] = None
+    explicit_lab_batch_unknown = False
     if lab_batch_val and lab_batch_val.strip():
         lb_clean = lab_batch_val.strip().lower()
-        if lb_clean in ("1", "batch 1", "batch-1", "b1"):
-            lab_batch = "1"
-        elif lb_clean in ("2", "batch 2", "batch-2", "b2"):
-            lab_batch = "2"
-        elif lb_clean in ("both", "all", "all batches", "shared"):
-            lab_batch = "both"
-        elif lb_clean in ("unknown", "unspecified", "tbd"):
-            lab_batch = "unknown"
+        if lb_clean in ("unknown", "unspecified", "tbd"):
+            explicit_lab_batch_unknown = True
+        else:
+            lab_batch = _parse_batch_number(lab_batch_val, allow_bare_digit=True, allow_section_letter=True)
 
-    if not lab_batch:
-        # Only explicit "Batch 1", "Batch 2", "B1", "B2" in batch_val or raw_text confirms universal batch
-        explicit_batch = re.search(
-            r"\b(?:lab\s*)?batch\s*[:#-]?\s*([12])\b|\b[bB]([12])\b",
-            f"{batch_val} {raw_text}",
-            re.IGNORECASE,
-        )
-        if explicit_batch:
-            lab_batch = explicit_batch.group(1) or explicit_batch.group(2)
-        elif re.search(r"\b(both|all|whole class|all batches)\b", combined, re.IGNORECASE):
-            lab_batch = "both"
-
-    # Check for batch conflict: e.g. lab_batch_val="1" while original_subgroup="H2"
-    if lab_batch_val and original_subgroup:
-        lb_num = "1" if lab_batch == "1" else ("2" if lab_batch == "2" else None)
-        os_match = re.search(r"([12])\b", original_subgroup)
-        os_num = os_match.group(1) if os_match else None
-        if lb_num and os_num and lb_num != os_num:
+    # Check for explicit conflict between lab_batch_val and original_subgroup (e.g. Lab_Batch="1" vs Original_Subgroup="H2")
+    if lab_batch in ("1", "2") and original_subgroup:
+        os_batch = _parse_batch_number(original_subgroup, allow_bare_digit=True, allow_section_letter=True)
+        if os_batch in ("1", "2") and lab_batch != os_batch:
             conflicts.append(
                 f"Conflicting lab batch metadata: batch '{lab_batch_val}' contradicts subgroup '{original_subgroup}'. Marked as unknown for manual confirmation."
             )
             lab_batch = "unknown"
 
+    # If Lab_Batch was empty or "unknown", deterministically derive from Original_Subgroup, Batch, or subject text
+    if not lab_batch:
+        for candidate, bare_ok in (
+            (original_sg_val, True),
+            (batch_val, True),
+            (original_subgroup or "", True),
+        ):
+            if candidate and candidate.strip():
+                derived = _parse_batch_number(candidate, allow_bare_digit=bare_ok, allow_section_letter=True)
+                if derived:
+                    lab_batch = derived
+                    break
+
+    if not lab_batch and raw_text:
+        # In free text / subject, allow explicit batch words always and section-letter subgroups (e.g. H1, B2) for practicals
+        lab_batch = _parse_batch_number(
+            raw_text,
+            allow_bare_digit=False,
+            allow_section_letter=(session_type == SessionType.PRACTICAL or session_type is None),
+        )
+
+    if not lab_batch and explicit_lab_batch_unknown:
+        lab_batch = "unknown"
+
     # Default logic based on session_type:
     # Lectures / tutorials / assessments are shared across all batches in the section -> "both"
-    # Practicals without confirmed universal batch -> "unknown" (needs review/confirmation)
+    # Practicals with no batch indicator anywhere -> "unknown" (conservative fallback)
     if not lab_batch:
         if session_type == SessionType.PRACTICAL:
             lab_batch = "unknown"
@@ -615,8 +873,17 @@ def _extract_section_and_subgroup(
 
 
 def _split_classes(text: str) -> list[str]:
-    chunks = [chunk.strip(" -\t") for chunk in re.split(r"[\n;]+", text) if chunk.strip(" -\t")]
-    return chunks or [text.strip()]
+    raw_chunks = [chunk.strip(" -\t") for chunk in re.split(r"[\n;]+", text) if chunk.strip(" -\t")]
+    if not raw_chunks:
+        raw_chunks = [text.strip()]
+    expanded: list[str] = []
+    for chunk in raw_chunks:
+        dual = _split_dual_batch_clause(chunk)
+        if dual:
+            expanded.extend(part for part, _, _ in dual)
+        else:
+            expanded.append(chunk)
+    return expanded
 
 
 def _subject_without_metadata(value: str) -> str:

@@ -76,16 +76,21 @@ describe("AI timetable extraction prompt", () => {
     expect(prompt).toMatch(/Lab_Batch/i);
     expect(prompt).toMatch(/Original_Subgroup/i);
 
-    // Student interaction & confirmation rules
+    // Clarify in chat if needed so the final CSV has zero unresolved batches for Homebound
     expect(prompt).toMatch(/Are you in Batch 1 or Batch 2\?/i);
-    expect(prompt).toMatch(/H1\/H2/i);
-    expect(prompt).toMatch(/never infer/i);
+    expect(prompt).toMatch(/clarif/i);
+    expect(prompt).toMatch(/avoid leaving "unknown"/i);
+    expect(prompt).toMatch(/Never Merge Two Batches/i);
+    expect(prompt).toMatch(/B1/i);
+    expect(prompt).toMatch(/H1/i);
+    expect(prompt).toMatch(/sub-rows/i);
+    expect(prompt).toMatch(/legend/i);
 
     // Strict validation - never invent info
-    expect(prompt).toMatch(/never invent|do not guess/i);
+    expect(prompt).toMatch(/never invent|do not fabricate/i);
 
-    // Ambiguities reported separately
-    expect(prompt).toMatch(/ambiguous/i);
+    // Ambiguities resolved before final CSV
+    expect(prompt).toMatch(/ambiguous|unlabeled/i);
 
     // Downloadable CSV code block
     expect(prompt).toMatch(/```csv/);

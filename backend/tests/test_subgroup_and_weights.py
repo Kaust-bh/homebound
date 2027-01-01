@@ -386,8 +386,8 @@ def test_case_2_section_a_with_confirmed_a1_a2_mapping() -> None:
     assert not any(w.code == "ambiguous_lab_batch" for w in result.warnings)
 
 
-def test_case_3_section_h_with_no_confirmed_mapping() -> None:
-    """3. Section H with no confirmed mapping: preserves H1/H2, marks lab_batch as unknown, emits ambiguous_lab_batch."""
+def test_case_3_section_h_auto_maps_h1_without_user_input() -> None:
+    """3. Section H with H1 in Batch column: deterministically maps to Batch 1 and Section H without requiring extra user input."""
     from app.services.extraction.service import extract_file
     from app.services.extraction.schemas import ExtractionKind
 
@@ -395,19 +395,18 @@ def test_case_3_section_h_with_no_confirmed_mapping() -> None:
         "Subject,Code,Day,Start,End,Type,Room,Faculty,Batch\n"
         "Networks Lab,CS301,Monday,14:00,16:00,Practical,Lab 1,Dr. Rao,H1\n"
     )
-    result = extract_file("sec_h_unconfirmed.csv", csv_data.encode("utf-8"), ExtractionKind.TIMETABLE)
+    result = extract_file("sec_h_auto.csv", csv_data.encode("utf-8"), ExtractionKind.TIMETABLE)
     assert len(result.sessions) == 1
 
     s = result.sessions[0]
     assert s.parent_section == "Section H"
     assert s.original_subgroup == "H1"
-    # Never assumed without confirmation
-    assert s.lab_batch == "unknown"
-    assert any(w.code == "ambiguous_lab_batch" for w in result.warnings)
+    assert s.lab_batch == "1"
+    assert not any(w.code == "ambiguous_lab_batch" for w in result.warnings)
 
 
-def test_case_4_section_a_with_no_confirmed_mapping() -> None:
-    """4. Section A with no confirmed mapping: preserves A1/A2, marks lab_batch as unknown, emits ambiguous_lab_batch."""
+def test_case_4_section_a_auto_maps_a2_without_user_input() -> None:
+    """4. Section A with A2 in Batch column: deterministically maps to Batch 2 and Section A without requiring extra user input."""
     from app.services.extraction.service import extract_file
     from app.services.extraction.schemas import ExtractionKind
 
@@ -415,14 +414,14 @@ def test_case_4_section_a_with_no_confirmed_mapping() -> None:
         "Subject,Code,Day,Start,End,Type,Room,Faculty,Batch\n"
         "Physics Lab,PH101,Thursday,14:00,16:00,Practical,Lab 4,Dr. Raman,A2\n"
     )
-    result = extract_file("sec_a_unconfirmed.csv", csv_data.encode("utf-8"), ExtractionKind.TIMETABLE)
+    result = extract_file("sec_a_auto.csv", csv_data.encode("utf-8"), ExtractionKind.TIMETABLE)
     assert len(result.sessions) == 1
 
     s = result.sessions[0]
     assert s.parent_section == "Section A"
     assert s.original_subgroup == "A2"
-    assert s.lab_batch == "unknown"
-    assert any(w.code == "ambiguous_lab_batch" for w in result.warnings)
+    assert s.lab_batch == "2"
+    assert not any(w.code == "ambiguous_lab_batch" for w in result.warnings)
 
 
 def test_case_5_conflicting_subgroup_and_batch_metadata() -> None:
