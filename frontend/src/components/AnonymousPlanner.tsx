@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Database,
   FileSpreadsheet,
   GraduationCap,
@@ -23,7 +24,9 @@ import {
 } from "lucide-react";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
 import { DataManagementModal } from "@/components/DataManagementModal";
+import { MissedSessionsCalendar } from "@/components/MissedSessionsCalendar";
 import { TimetablePreview } from "@/components/TimetablePreview";
+import { normalizePastedCsv, TIMETABLE_CSV_HEADER_ROW } from "@/lib/ai-prompt";
 import {
   AnonymousOptimizationResult,
   CentralCalendar,
@@ -65,6 +68,8 @@ export function AnonymousPlanner() {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Timetable upload & review state
+  const [uploadMode, setUploadMode] = useState<"file" | "text">("file");
+  const [csvText, setCsvText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [uploadError, setUploadError] = useState("");
@@ -281,6 +286,33 @@ export function AnonymousPlanner() {
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     handleFile(event.dataTransfer.files?.[0]);
+  }
+
+  async function handlePasteCsvFromClipboard() {
+    setUploadError("");
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          setCsvText(text);
+          return;
+        }
+      }
+      setUploadError("Clipboard is empty or blocked. Press Ctrl+V / Cmd+V inside the box instead.");
+    } catch {
+      setUploadError("Browser blocked automatic clipboard read. Press Ctrl+V / Cmd+V inside the box instead.");
+    }
+  }
+
+  function handleSubmitPastedCsv() {
+    setUploadError("");
+    const normalized = normalizePastedCsv(csvText);
+    if (!normalized.ok) {
+      setUploadError(normalized.error);
+      return;
+    }
+    const csvFile = new File([normalized.csv], "pasted-timetable.csv", { type: "text/csv" });
+    void handleFile(csvFile);
   }
 
   // Handle session updates with automatic IndexedDB persistence & revision tracking
@@ -726,41 +758,148 @@ export function AnonymousPlanner() {
                 {/* AI Timetable helper integration */}
                 <AiTimetableHelper />
 
-                {/* Dropzone */}
-                <div
-                  onDrop={onDrop}
-                  onDragOver={(e) => e.preventDefault()}
-                  onClick={() => fileInputRef.current?.click()}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click();
-                  }}
-                  className="flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-ink/15 bg-paper/60 px-5 text-center transition hover:border-forest/50 hover:bg-paper dark:border-white/15 dark:bg-dark-subtle/50 dark:hover:border-lime/50 dark:hover:bg-dark-subtle"
-                >
-                  <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
-                    {parsing ? <LoaderCircle size={22} className="animate-spin" /> : <UploadCloud size={22} />}
-                  </span>
-                  <p className="mt-3 font-semibold text-ink dark:text-dark-ink">
-                    {parsing ? (
-                      "Running multi-pass extraction…"
-                    ) : (
-                      <>
-                        Drop your timetable CSV here, or <span className="text-forest dark:text-lime">browse</span>
-                      </>
-                    )}
-                  </p>
-                  <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
-                    CSV format · up to 10 MB · processed completely statelessly
-                  </p>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".csv,.xlsx,.pdf"
-                    className="hidden"
-                    onChange={onFileInputChange}
-                  />
+                {/* Input Mode Toggle: Upload File vs Paste CSV Text */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Timetable input method"
+                    className="inline-flex rounded-xl border border-ink/10 bg-paper p-1 dark:border-white/10 dark:bg-dark-subtle"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={uploadMode === "file"}
+                      onClick={() => {
+                        setUploadMode("file");
+                        setUploadError("");
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                        uploadMode === "file"
+                          ? "bg-forest text-lime shadow-2xs"
+                          : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                      }`}
+                    >
+                      <UploadCloud size={14} /> Upload File
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={uploadMode === "text"}
+                      onClick={() => {
+                        setUploadMode("text");
+                        setUploadError("");
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                        uploadMode === "text"
+                          ? "bg-forest text-lime shadow-2xs"
+                          : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                      }`}
+                    >
+                      <ClipboardPaste size={14} /> Paste CSV Text
+                    </button>
+                  </div>
+
+                  {uploadMode === "text" && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePasteCsvFromClipboard}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-paper px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-forest hover:text-forest dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime dark:hover:text-lime"
+                      >
+                        <ClipboardPaste size={13} /> Paste from clipboard
+                      </button>
+                      {csvText.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCsvText("");
+                            setUploadError("");
+                          }}
+                          className="text-xs font-semibold text-rose-700 hover:underline dark:text-rose-400"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {uploadMode === "file" ? (
+                  /* Dropzone */
+                  <div
+                    onDrop={onDrop}
+                    onDragOver={(e) => e.preventDefault()}
+                    onClick={() => fileInputRef.current?.click()}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click();
+                    }}
+                    className="flex min-h-48 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-ink/15 bg-paper/60 px-5 text-center transition hover:border-forest/50 hover:bg-paper dark:border-white/15 dark:bg-dark-subtle/50 dark:hover:border-lime/50 dark:hover:bg-dark-subtle"
+                  >
+                    <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
+                      {parsing ? <LoaderCircle size={22} className="animate-spin" /> : <UploadCloud size={22} />}
+                    </span>
+                    <p className="mt-3 font-semibold text-ink dark:text-dark-ink">
+                      {parsing ? (
+                        "Running multi-pass extraction…"
+                      ) : (
+                        <>
+                          Drop your timetable CSV here, or <span className="text-forest dark:text-lime">browse</span>
+                        </>
+                      )}
+                    </p>
+                    <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
+                      CSV format · up to 10 MB · processed completely statelessly
+                    </p>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".csv,.xlsx,.pdf"
+                      className="hidden"
+                      onChange={onFileInputChange}
+                    />
+                  </div>
+                ) : (
+                  /* Paste CSV Text Area */
+                  <div className="rounded-2xl border border-ink/10 bg-paper/60 p-4 dark:border-white/10 dark:bg-dark-subtle/50">
+                    <label htmlFor="planner-csv-text-input" className="sr-only">
+                      Paste CSV timetable text
+                    </label>
+                    <textarea
+                      id="planner-csv-text-input"
+                      rows={8}
+                      value={csvText}
+                      onChange={(e) => {
+                        setCsvText(e.target.value);
+                        setUploadError("");
+                      }}
+                      placeholder={`${TIMETABLE_CSV_HEADER_ROW}\nComputer Systems,CS201,Monday,09:00,10:00,Lecture,AB5 204,Dr. Ada Lovelace,Section H,both,\nOperating Systems Lab,CSL202,Tuesday,14:00,16:30,Practical,Lab 3,Prof. Alan Turing,Section H,1,H1`}
+                      className="w-full rounded-xl border border-ink/15 bg-white p-3 font-mono text-xs leading-5 text-ink placeholder:text-ink/40 focus:border-forest focus:outline-none dark:border-white/15 dark:bg-dark-surface dark:text-dark-ink dark:placeholder:text-dark-muted/50 dark:focus:border-lime"
+                    />
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-ink/70 dark:text-dark-muted">
+                        Code fences (```csv) from ChatGPT, Gemini, or Claude are handled automatically.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!csvText.trim() || parsing}
+                        onClick={handleSubmitPastedCsv}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-forest px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1b3b2e] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-forest dark:hover:bg-[#d4eca4]"
+                      >
+                        {parsing ? (
+                          <>
+                            <LoaderCircle size={14} className="animate-spin" /> Extracting…
+                          </>
+                        ) : (
+                          <>
+                            Extract timetable <ArrowRight size={14} />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {uploadError && (
                   <p
@@ -1265,50 +1404,15 @@ export function AnonymousPlanner() {
                           </button>
                         </div>
 
-                        {/* Detailed Sessions Drawer with Indian Date Formatting */}
+                        {/* Detailed Sessions Drawer with Google Calendar-style Weekly View */}
                         {isSelected && (
-                          <div className="mt-3.5 rounded-xl border border-ink/10 bg-white p-3 text-xs dark:border-white/10 dark:bg-dark-surface">
-                            <h5 className="mb-2 font-semibold text-ink dark:text-dark-ink">
-                              Missed Classes &amp; Labs
-                            </h5>
-                            {rec.missed_sessions.length === 0 ? (
-                              <p className="font-medium text-forest dark:text-lime">
-                                Zero classes or labs fall within this travel window! Perfect time to travel.
-                              </p>
-                            ) : (
-                              <div className="divide-y divide-ink/8 dark:divide-white/8">
-                                {rec.missed_sessions.map((ms, idx) => (
-                                  <div
-                                    key={`${ms.session_id}-${idx}`}
-                                    className="flex flex-wrap items-center justify-between gap-2 py-2"
-                                  >
-                                    <div>
-                                      <strong className="text-ink dark:text-dark-ink">
-                                        {ms.subject}
-                                      </strong>
-                                      <span className="ml-1 text-[11px] capitalize text-ink/80 dark:text-dark-muted">
-                                        ({ms.session_type})
-                                      </span>
-                                      <p className="text-[11px] text-ink/70 dark:text-dark-muted">
-                                        {formatIndianDateWithWeekday(ms.date)} ·{" "}
-                                        {ms.start_time.slice(0, 5)}–{ms.end_time.slice(0, 5)}
-                                      </p>
-                                    </div>
-                                    <span
-                                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                                        ms.session_type === "practical"
-                                          ? "bg-amber-500/15 text-amber-900 dark:bg-amber-500/30 dark:text-amber-200"
-                                          : ms.session_type === "examination"
-                                          ? "bg-rose-500/15 text-rose-900 dark:bg-rose-500/30 dark:text-rose-200"
-                                          : "bg-forest/10 text-forest dark:bg-forest/30 dark:text-lime"
-                                      }`}
-                                    >
-                                      penalty weight: {ms.weight}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
+                          <div className="mt-3.5 rounded-xl border border-ink/10 bg-paper/50 p-3.5 text-xs dark:border-white/10 dark:bg-dark-surface">
+                            <MissedSessionsCalendar
+                              departureDate={rec.departure_date}
+                              returnDate={rec.return_date}
+                              missedSessions={rec.missed_sessions}
+                              title="Missed Classes & Labs"
+                            />
                           </div>
                         )}
                       </article>

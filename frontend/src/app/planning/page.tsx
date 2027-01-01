@@ -22,6 +22,7 @@ import {
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { FlightDiscovery } from "@/components/FlightDiscovery";
+import { MissedSessionsCalendar } from "@/components/MissedSessionsCalendar";
 import {
   AnonymousOptimizationResult,
   AnonymousRecommendation,
@@ -759,9 +760,9 @@ export default function PlanningPage() {
 
                       {/* Selected Window Breakdown & Calendar View */}
                       {selectedRecommendation && (
-                        <div className="grid gap-6 xl:grid-cols-[1.1fr_.9fr]">
+                        <div className="space-y-6">
                           <div className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
-                            <div className="flex items-center justify-between gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
                               <div>
                                 <p className="text-xs font-bold uppercase tracking-wider text-forest dark:text-lime">
                                   Option {selectedRecommendation.rank} Details
@@ -775,91 +776,67 @@ export default function PlanningPage() {
                               </span>
                             </div>
 
-                            {selectedRecommendation.missed_sessions.length > 0 ? (
-                              <div className="mt-4 divide-y divide-ink/8 dark:divide-white/8">
-                                {selectedRecommendation.missed_sessions.map((missed, i) => (
-                                  <div
-                                    key={`${missed.session_id}-${missed.date}-${i}`}
-                                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
-                                  >
-                                    <div>
-                                      <p className="font-semibold text-ink dark:text-dark-ink">
-                                        {missed.subject}
-                                      </p>
-                                      <p className="mt-0.5 text-[11px] text-ink/70 dark:text-dark-muted">
-                                        {formatIndianDate(missed.date)} · {missed.session_type}
-                                        {missed.subject_code ? ` · ${missed.subject_code}` : ""}
-                                      </p>
-                                    </div>
-                                    <div className="text-right">
-                                      <p className="font-semibold text-ink dark:text-dark-ink">
-                                        {missed.start_time.slice(0, 5)}–{missed.end_time.slice(0, 5)}
-                                      </p>
-                                      <p className="mt-0.5 text-[11px] text-ink/70 dark:text-dark-muted">
-                                        weight {missed.weight}
-                                      </p>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="mt-5 flex items-center gap-2 rounded-xl border border-forest/20 bg-forest/10 p-4 text-xs font-semibold text-forest dark:border-lime/30 dark:bg-lime/20 dark:text-lime">
-                                <Check size={16} /> Zero classes missed in this travel window! Perfect time to travel.
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Academic Calendar Grid Visualization */}
-                          <div className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
-                            <div className="flex items-start gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
-                              <CalendarDays className="mt-0.5 text-forest dark:text-lime" size={20} />
-                              <div>
-                                <h3 className="text-base font-bold text-ink dark:text-dark-ink">
-                                  Semester Calendar Preview
-                                </h3>
-                                <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
-                                  {formatIndianDateRange(
-                                    selectedRecommendation.departure_date,
-                                    selectedRecommendation.return_date
-                                  )}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="mt-4 flex flex-wrap gap-4 text-xs text-ink/80 dark:text-dark-muted">
-                              <span className="flex items-center gap-1.5">
-                                <i className="h-3 w-3 rounded-xs bg-forest dark:bg-lime" /> Trip Window
-                              </span>
-                              <span className="flex items-center gap-1.5">
-                                <i className="h-3 w-3 rounded-xs bg-amber-400 dark:bg-amber-500" /> Holiday / Exam
-                              </span>
-                            </div>
-
-                            <CalendarPreviewMonth
-                              startDate={earliest}
-                              endDate={latest}
+                            <MissedSessionsCalendar
                               departureDate={selectedRecommendation.departure_date}
                               returnDate={selectedRecommendation.return_date}
-                              events={calendar?.events || []}
+                              missedSessions={selectedRecommendation.missed_sessions}
+                              title="Missed Classes & Labs"
                             />
                           </div>
 
-                          {/* Flight Discovery Section powered by Skyscanner */}
-                          <FlightDiscovery
-                            recommendation={selectedRecommendation}
-                            sessions={sessions}
-                            institutionId={activeInstitution?.id || "mit_manipal"}
-                            semesterId={activeSemester?.id}
-                            preferences={{
-                              duration_days: duration,
-                              earliest_departure: earliest,
-                              latest_return: latest,
-                              excluded_dates: excluded,
-                              block_on_exams: blockOnExams,
-                              student_lab_batch: studentLabBatch === "all" ? null : studentLabBatch,
-                            }}
-                            isCalendarVerified={activeInstitution?.calendar_status === "verified"}
-                          />
+                          <div className="grid gap-6 xl:grid-cols-2">
+                            {/* Academic Calendar Grid Visualization */}
+                            <div className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
+                              <div className="flex items-start gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
+                                <CalendarDays className="mt-0.5 text-forest dark:text-lime" size={20} />
+                                <div>
+                                  <h3 className="text-base font-bold text-ink dark:text-dark-ink">
+                                    Semester Calendar Preview
+                                  </h3>
+                                  <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
+                                    {formatIndianDateRange(
+                                      selectedRecommendation.departure_date,
+                                      selectedRecommendation.return_date
+                                    )}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="mt-4 flex flex-wrap gap-4 text-xs text-ink/80 dark:text-dark-muted">
+                                <span className="flex items-center gap-1.5">
+                                  <i className="h-3 w-3 rounded-xs bg-forest dark:bg-lime" /> Trip Window
+                                </span>
+                                <span className="flex items-center gap-1.5">
+                                  <i className="h-3 w-3 rounded-xs bg-amber-400 dark:bg-amber-500" /> Holiday / Exam
+                                </span>
+                              </div>
+
+                              <CalendarPreviewMonth
+                                startDate={earliest}
+                                endDate={latest}
+                                departureDate={selectedRecommendation.departure_date}
+                                returnDate={selectedRecommendation.return_date}
+                                events={calendar?.events || []}
+                              />
+                            </div>
+
+                            {/* Flight Discovery Section powered by Skyscanner */}
+                            <FlightDiscovery
+                              recommendation={selectedRecommendation}
+                              sessions={sessions}
+                              institutionId={activeInstitution?.id || "mit_manipal"}
+                              semesterId={activeSemester?.id}
+                              preferences={{
+                                duration_days: duration,
+                                earliest_departure: earliest,
+                                latest_return: latest,
+                                excluded_dates: excluded,
+                                block_on_exams: blockOnExams,
+                                student_lab_batch: studentLabBatch === "all" ? null : studentLabBatch,
+                              }}
+                              isCalendarVerified={activeInstitution?.calendar_status === "verified"}
+                            />
+                          </div>
                         </div>
                       )}
                     </>

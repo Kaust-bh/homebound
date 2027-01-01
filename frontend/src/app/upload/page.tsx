@@ -2,17 +2,20 @@
 
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building, CheckCircle2, FileSpreadsheet, LoaderCircle, UploadCloud, Users } from "lucide-react";
+import { ArrowRight, Building, CheckCircle2, ClipboardPaste, FileSpreadsheet, LoaderCircle, UploadCloud, Users } from "lucide-react";
 import Link from "next/link";
 import { AiTimetableHelper } from "@/components/AiTimetableHelper";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { extractTimetableStateless } from "@/lib/anonymous";
+import { normalizePastedCsv, TIMETABLE_CSV_HEADER_ROW } from "@/lib/ai-prompt";
 import { getActiveInstitution, InstitutionRecord, saveExtractedTimetable } from "@/lib/db";
 
 export default function UploadPage() {
   const router = useRouter();
+  const [inputMode, setInputMode] = useState<"file" | "text">("file");
   const [file, setFile] = useState<File | null>(null);
+  const [csvText, setCsvText] = useState("");
   const [selectedBatch, setSelectedBatch] = useState<"1" | "2" | "skip">("skip");
   const [activeInstitution, setActiveInstitution] = useState<InstitutionRecord | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,14 +60,43 @@ export default function UploadPage() {
     acceptFile(event.dataTransfer.files?.[0]);
   }
 
+  async function handlePasteFromClipboard() {
+    setError("");
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          setCsvText(text);
+          return;
+        }
+      }
+      setError("Clipboard is empty or blocked. Press Ctrl+V / Cmd+V inside the box instead.");
+    } catch {
+      setError("Browser blocked automatic clipboard read. Press Ctrl+V / Cmd+V inside the box instead.");
+    }
+  }
+
   async function handleUpload() {
-    if (!file) return;
+    let targetFile = file;
+    let timetableName = file ? file.name.replace(/\.[^/.]+$/, "") : "Pasted Timetable";
+
+    if (inputMode === "text") {
+      const normalized = normalizePastedCsv(csvText);
+      if (!normalized.ok) {
+        setError(normalized.error);
+        return;
+      }
+      targetFile = new File([normalized.csv], "pasted-timetable.csv", { type: "text/csv" });
+      timetableName = "Pasted Timetable CSV";
+    }
+
+    if (!targetFile) return;
     setBusy(true);
     setError("");
 
     try {
       const instId = activeInstitution?.id || "mit_manipal";
-      const extracted = await extractTimetableStateless(file, instId);
+      const extracted = await extractTimetableStateless(targetFile, instId);
       if (!extracted.sessions || extracted.sessions.length === 0) {
         throw new Error("No classes could be found in this document. Please ensure your timetable has class days and times or standard slot codes.");
       }
@@ -73,7 +105,7 @@ export default function UploadPage() {
       const batchChoice = selectedBatch === "skip" ? null : selectedBatch;
       await saveExtractedTimetable({
         institutionId: instId,
-        name: file.name.replace(/\.[^/.]+$/, ""),
+        name: timetableName,
         labBatch: batchChoice,
         sessions: extracted.sessions,
       });
@@ -92,6 +124,9 @@ export default function UploadPage() {
       setBusy(false);
     }
   }
+
+  const parsedCsvPreview = inputMode === "text" && csvText.trim() ? normalizePastedCsv(csvText) : null;
+  const canContinue = inputMode === "file" ? Boolean(file) : Boolean(csvText.trim());
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink transition-colors dark:bg-dark-bg dark:text-dark-ink">
@@ -186,45 +221,140 @@ export default function UploadPage() {
           </div>
 
           <div className="mt-5 rounded-2xl border border-ink/10 bg-white p-5 sm:p-6 shadow-xs dark:border-white/10 dark:bg-dark-surface">
-            <div
-              onDrop={onDrop}
-              onDragOver={(event) => event.preventDefault()}
-              onClick={() => input.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") input.current?.click();
-              }}
-              className="flex min-h-52 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-ink/20 bg-paper/60 px-5 text-center transition hover:border-forest/50 hover:bg-paper dark:border-white/20 dark:bg-dark-subtle/50 dark:hover:border-lime/50 dark:hover:bg-dark-subtle"
-            >
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
-                <UploadCloud size={22} />
-              </span>
-              <p className="mt-4 font-semibold text-sm">
-                Drop your timetable here, or <span className="text-forest underline dark:text-lime">browse</span>
-              </p>
-              <p className="mt-1.5 text-xs text-ink/70 dark:text-dark-muted">PDF, XLSX or CSV · up to 10 MB</p>
-              <input ref={input} type="file" accept=".pdf,.xlsx,.csv" className="hidden" onChange={onInputChange} />
-            </div>
-
-            {file && (
-              <div className="mt-4 flex items-center gap-3 rounded-xl border border-ink/10 bg-paper/60 p-3.5 dark:border-white/10 dark:bg-dark-subtle">
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
-                  <FileSpreadsheet size={18} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{file.name}</span>
-                  <span className="text-xs text-ink/70 dark:text-dark-muted">
-                    {(file.size / 1024).toFixed(0)} KB · ready to extract
-                  </span>
-                </span>
+            {/* Input Mode Tabs: Upload File vs Paste CSV Text */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="Timetable input method"
+                className="inline-flex rounded-xl border border-ink/10 bg-paper p-1 dark:border-white/10 dark:bg-dark-subtle"
+              >
                 <button
                   type="button"
-                  onClick={() => setFile(null)}
-                  className="px-2 text-xs font-semibold text-rose-700 hover:underline dark:text-rose-400"
+                  role="tab"
+                  aria-selected={inputMode === "file"}
+                  onClick={() => {
+                    setInputMode("file");
+                    setError("");
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    inputMode === "file"
+                      ? "bg-forest text-lime shadow-2xs"
+                      : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                  }`}
                 >
-                  Remove
+                  <UploadCloud size={14} /> Upload File
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inputMode === "text"}
+                  onClick={() => {
+                    setInputMode("text");
+                    setError("");
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    inputMode === "text"
+                      ? "bg-forest text-lime shadow-2xs"
+                      : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
+                  }`}
+                >
+                  <ClipboardPaste size={14} /> Paste CSV Text
+                </button>
+              </div>
+
+              {inputMode === "text" && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePasteFromClipboard}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-paper px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-forest hover:text-forest dark:border-white/15 dark:bg-dark-subtle dark:text-dark-ink dark:hover:border-lime dark:hover:text-lime"
+                  >
+                    <ClipboardPaste size={13} /> Paste from clipboard
+                  </button>
+                  {csvText.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCsvText("");
+                        setError("");
+                      }}
+                      className="text-xs font-semibold text-rose-700 hover:underline dark:text-rose-400"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {inputMode === "file" ? (
+              <>
+                <div
+                  onDrop={onDrop}
+                  onDragOver={(event) => event.preventDefault()}
+                  onClick={() => input.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") input.current?.click();
+                  }}
+                  className="flex min-h-52 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-ink/20 bg-paper/60 px-5 text-center transition hover:border-forest/50 hover:bg-paper dark:border-white/20 dark:bg-dark-subtle/50 dark:hover:border-lime/50 dark:hover:bg-dark-subtle"
+                >
+                  <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
+                    <UploadCloud size={22} />
+                  </span>
+                  <p className="mt-4 font-semibold text-sm">
+                    Drop your timetable here, or <span className="text-forest underline dark:text-lime">browse</span>
+                  </p>
+                  <p className="mt-1.5 text-xs text-ink/70 dark:text-dark-muted">PDF, XLSX or CSV · up to 10 MB</p>
+                  <input ref={input} type="file" accept=".pdf,.xlsx,.csv" className="hidden" onChange={onInputChange} />
+                </div>
+
+                {file && (
+                  <div className="mt-4 flex items-center gap-3 rounded-xl border border-ink/10 bg-paper/60 p-3.5 dark:border-white/10 dark:bg-dark-subtle">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-forest shadow-xs dark:bg-dark-surface dark:text-lime">
+                      <FileSpreadsheet size={18} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{file.name}</span>
+                      <span className="text-xs text-ink/70 dark:text-dark-muted">
+                        {(file.size / 1024).toFixed(0)} KB · ready to extract
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFile(null)}
+                      className="px-2 text-xs font-semibold text-rose-700 hover:underline dark:text-rose-400"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div>
+                <label htmlFor="csv-text-input" className="sr-only">
+                  Paste CSV timetable text
+                </label>
+                <textarea
+                  id="csv-text-input"
+                  rows={9}
+                  value={csvText}
+                  onChange={(e) => {
+                    setCsvText(e.target.value);
+                    setError("");
+                  }}
+                  placeholder={`${TIMETABLE_CSV_HEADER_ROW}\nComputer Systems,CS201,Monday,09:00,10:00,Lecture,AB5 204,Dr. Ada Lovelace,Section H,both,\nOperating Systems Lab,CSL202,Tuesday,14:00,16:30,Practical,Lab 3,Prof. Alan Turing,Section H,1,H1`}
+                  className="w-full rounded-xl border border-ink/15 bg-paper/60 p-3.5 font-mono text-xs leading-5 text-ink placeholder:text-ink/40 focus:border-forest focus:outline-none dark:border-white/15 dark:bg-dark-subtle/60 dark:text-dark-ink dark:placeholder:text-dark-muted/50 dark:focus:border-lime"
+                />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink/70 dark:text-dark-muted">
+                  <span>Markdown ```csv code fences from ChatGPT, Gemini, or Claude are stripped automatically.</span>
+                  {parsedCsvPreview?.ok && (
+                    <span className="rounded-full bg-forest/10 px-2.5 py-0.5 font-semibold text-forest dark:bg-lime/15 dark:text-lime">
+                      {parsedCsvPreview.rowCount} session {parsedCsvPreview.rowCount === 1 ? "row" : "rows"} detected
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -251,7 +381,7 @@ export default function UploadPage() {
                 Your file is processed in memory and saved to your device. No student account or registration required.
               </p>
               <button
-                disabled={!file || busy || success}
+                disabled={!canContinue || busy || success}
                 onClick={handleUpload}
                 className="inline-flex items-center justify-center rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
               >

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AI_PROVIDERS,
   getTimetableExtractionPrompt,
+  normalizePastedCsv,
   SAMPLE_AI_TIMETABLE_CSV,
   TIMETABLE_CSV_HEADER_ROW,
   TIMETABLE_CSV_HEADERS,
@@ -94,8 +95,9 @@ describe("AI timetable extraction prompt", () => {
     // Ambiguities resolved before final CSV
     expect(prompt).toMatch(/ambiguous|unlabeled/i);
 
-    // Downloadable CSV code block
+    // Plain copy-pasteable CSV code block
     expect(prompt).toMatch(/```csv/);
+    expect(prompt).toMatch(/copy-pasteable/i);
   });
 
   it("includes a sample CSV matching the prompt's schema", () => {
@@ -113,5 +115,56 @@ describe("AI timetable extraction prompt", () => {
       expect(columns[4].trim()).toMatch(/^\d{2}:\d{2}$/); // End
       expect(["1", "2", "both", "unknown"]).toContain(columns[9].trim()); // Lab_Batch
     }
+  });
+
+  describe("normalizePastedCsv", () => {
+    it("accepts clean CSV text and reports row count", () => {
+      const res = normalizePastedCsv(SAMPLE_AI_TIMETABLE_CSV);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.rowCount).toBe(6);
+        expect(res.csv.startsWith(TIMETABLE_CSV_HEADER_ROW)).toBe(true);
+      }
+    });
+
+    it("extracts CSV cleanly from markdown ```csv code blocks with surrounding prose", () => {
+      const raw = `Here is your extracted MIT Manipal timetable:
+
+\`\`\`csv
+${TIMETABLE_CSV_HEADER_ROW}
+Algorithms,CS2101,Monday,09:00,10:00,Lecture,AB5 204,Dr. Rao,Section H,both,
+OS Lab,CSL202,Tuesday,14:00,16:30,Practical,Lab 3,Prof. Turing,Section H,1,H1
+\`\`\`
+
+Let me know if you need any edits!`;
+      const res = normalizePastedCsv(raw);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.rowCount).toBe(2);
+        expect(res.csv).not.toContain("```");
+        expect(res.csv).not.toContain("Here is your extracted");
+        expect(res.csv).toContain("OS Lab,CSL202");
+      }
+    });
+
+    it("strips intro and trailing prose when pasted without code fences", () => {
+      const raw = `Sure! Here are your classes:
+${TIMETABLE_CSV_HEADER_ROW}
+DBMS Lab,CSL203,Wednesday,14:00,16:30,Practical,Lab 4,Dr. Shannon,Section H,2,H2
+Notes: All labs verified.`;
+      const res = normalizePastedCsv(raw);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.rowCount).toBe(1);
+        expect(res.csv).toBe(
+          `${TIMETABLE_CSV_HEADER_ROW}\nDBMS Lab,CSL203,Wednesday,14:00,16:30,Practical,Lab 4,Dr. Shannon,Section H,2,H2\n`,
+        );
+      }
+    });
+
+    it("rejects empty text or header-only CSV", () => {
+      expect(normalizePastedCsv("   ").ok).toBe(false);
+      expect(normalizePastedCsv(TIMETABLE_CSV_HEADER_ROW).ok).toBe(false);
+    });
   });
 });
