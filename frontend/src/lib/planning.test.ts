@@ -6,7 +6,9 @@ import {
   formatIndianDate,
   formatIndianDateRange,
   formatIndianDateWithWeekday,
+  formatSubjectMissBreakdown,
   getDefaultTripDateRange,
+  summarizeMissedBySubject,
   validateTripPreferences,
 } from "./planning";
 
@@ -106,5 +108,69 @@ describe("MIT Manipal semester detection", () => {
     expect(res.current.endDate).toBe("2026-12-21");
     expect(res.available.even.startDate).toBe("2027-01-04");
     expect(res.available.even.endDate).toBe("2027-06-26");
+  });
+});
+
+describe("summarizeMissedBySubject", () => {
+  it("returns an empty array when no sessions are missed", () => {
+    expect(summarizeMissedBySubject([])).toEqual([]);
+  });
+
+  it("groups sessions case-insensitively by subject, counts types, and sorts by total descending", () => {
+    const summary = summarizeMissedBySubject([
+      { subject: "Operating Systems", subject_code: "CSE 2201", session_type: "lecture", weight: 1 },
+      { subject: "Probability and Optimization", subject_code: "MAT 2201", session_type: "lecture", weight: 1 },
+      { subject: "  probability and optimization ", subject_code: null, session_type: "tutorial", weight: 1 },
+      { subject: "Probability and Optimization", subject_code: "MAT 2201", session_type: "lecture", weight: 1 },
+      { subject: "Database Systems Lab", subject_code: "CSE 2262", session_type: "practical", weight: 4 },
+      { subject: "Operating Systems", subject_code: "CSE 2201", session_type: "practical", weight: 4 },
+    ]);
+
+    expect(summary).toEqual([
+      {
+        subject: "Probability and Optimization",
+        subjectCode: "MAT 2201",
+        total: 3,
+        lectures: 2,
+        tutorials: 1,
+        practicals: 0,
+        assessments: 0,
+        weightedPenalty: 3,
+      },
+      {
+        subject: "Operating Systems",
+        subjectCode: "CSE 2201",
+        total: 2,
+        lectures: 1,
+        tutorials: 0,
+        practicals: 1,
+        assessments: 0,
+        weightedPenalty: 5,
+      },
+      {
+        subject: "Database Systems Lab",
+        subjectCode: "CSE 2262",
+        total: 1,
+        lectures: 0,
+        tutorials: 0,
+        practicals: 1,
+        assessments: 0,
+        weightedPenalty: 4,
+      },
+    ]);
+
+    expect(formatSubjectMissBreakdown(summary[0])).toBe("2 lectures, 1 tutorial");
+    expect(formatSubjectMissBreakdown(summary[1])).toBe("1 lecture, 1 lab");
+    expect(formatSubjectMissBreakdown(summary[2])).toBe("1 lab");
+  });
+
+  it("breaks ties on total count by weightedPenalty descending then subject name ascending", () => {
+    const summary = summarizeMissedBySubject([
+      { subject: "Web Tech", session_type: "lecture", weight: 1 },
+      { subject: "Algorithms", session_type: "lecture", weight: 1 },
+      { subject: "Networks Lab", session_type: "practical", weight: 4 },
+    ]);
+
+    expect(summary.map((s) => s.subject)).toEqual(["Networks Lab", "Algorithms", "Web Tech"]);
   });
 });

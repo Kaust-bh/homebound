@@ -27,6 +27,8 @@ import {
 import {
   formatIndianDate,
   formatIndianDateRange,
+  formatSubjectMissBreakdown,
+  summarizeMissedBySubject,
   TripPreferencesInput,
 } from "@/lib/planning";
 import {
@@ -217,6 +219,10 @@ export function FlightDiscovery({
 
   // Calculate comparative deltas if edited
   const currentImpact = editedImpact || recommendation;
+  const modifiedSubjectCounts = useMemo(
+    () => summarizeMissedBySubject(currentImpact.missed_sessions || []),
+    [currentImpact.missed_sessions],
+  );
   const deltaPenalty = editedImpact
     ? Math.round((editedImpact.weighted_penalty - recommendation.weighted_penalty) * 10) / 10
     : 0;
@@ -595,6 +601,28 @@ export function FlightDiscovery({
                       </p>
                     </div>
                   </div>
+
+                  {modifiedSubjectCounts.length > 0 && (
+                    <div className="rounded-xl bg-white/70 p-2.5 dark:bg-dark-surface/70">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-ink/65 dark:text-dark-muted">
+                        Classes Missed per Subject
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {modifiedSubjectCounts.map((item) => (
+                          <span
+                            key={item.subject}
+                            title={`${item.subject}${item.subjectCode ? ` (${item.subjectCode})` : ""}: ${formatSubjectMissBreakdown(item)}`}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2 py-0.5 text-[11px] font-medium text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-ink"
+                          >
+                            <span>{item.subject}</span>
+                            <span className="rounded bg-forest/12 px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-forest dark:bg-lime/20 dark:text-lime">
+                              {item.total}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <p className="text-[11px] text-amber-900 dark:text-amber-200">
                     {currentImpact.explanation}

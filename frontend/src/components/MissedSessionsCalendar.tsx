@@ -3,7 +3,13 @@
 import { useMemo, useState } from "react";
 import { CalendarDays, Check, List } from "lucide-react";
 import type { MissedSession } from "@/lib/anonymous";
-import { enumerateDates, formatIndianDate, formatIndianDateWithWeekday } from "@/lib/planning";
+import {
+  enumerateDates,
+  formatIndianDate,
+  formatIndianDateWithWeekday,
+  formatSubjectMissBreakdown,
+  summarizeMissedBySubject,
+} from "@/lib/planning";
 
 interface MissedSessionsCalendarProps {
   departureDate: string;
@@ -176,6 +182,11 @@ export function MissedSessionsCalendar({
     return map;
   }, [missedSessions]);
 
+  const subjectSummary = useMemo(
+    () => summarizeMissedBySubject(missedSessions),
+    [missedSessions],
+  );
+
   const { startHour, endHour, hours } = useMemo(() => {
     if (missedSessions.length === 0) {
       return { startHour: 8, endHour: 17, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17] };
@@ -260,6 +271,54 @@ export function MissedSessionsCalendar({
           </button>
         </div>
       </div>
+
+      {/* Missed Classes by Subject Summary */}
+      {subjectSummary.length > 0 && (
+        <div className="rounded-xl border border-ink/8 bg-paper/60 p-3 dark:border-white/10 dark:bg-dark-subtle/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink/70 dark:text-dark-muted">
+              Missed by Subject ({subjectSummary.length}{" "}
+              {subjectSummary.length === 1 ? "subject" : "subjects"})
+            </span>
+            <span className="text-[11px] font-semibold text-ink/70 dark:text-dark-muted">
+              {missedSessions.length} total {missedSessions.length === 1 ? "class" : "classes"}
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {subjectSummary.map((item) => {
+              const breakdown = formatSubjectMissBreakdown(item);
+              const badgeStyle =
+                item.assessments > 0
+                  ? "border-rose-500/30 bg-rose-500/10 text-rose-900 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-200"
+                  : item.practicals > 0
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-950 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200"
+                  : "border-ink/10 bg-white text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-ink";
+              const countStyle =
+                item.assessments > 0
+                  ? "bg-rose-500/20 text-rose-950 dark:bg-rose-400/25 dark:text-rose-100"
+                  : item.practicals > 0
+                  ? "bg-amber-500/20 text-amber-950 dark:bg-amber-400/25 dark:text-amber-100"
+                  : "bg-forest/12 text-forest dark:bg-lime/20 dark:text-lime";
+              const showDetail = item.practicals > 0 || item.assessments > 0 || item.tutorials > 0;
+              return (
+                <div
+                  key={item.subject}
+                  title={`${item.subject}${item.subjectCode ? ` (${item.subjectCode})` : ""}: ${breakdown} · penalty ${item.weightedPenalty}`}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs shadow-2xs ${badgeStyle}`}
+                >
+                  <span className="font-semibold">{item.subject}</span>
+                  <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${countStyle}`}>
+                    {item.total}
+                  </span>
+                  {showDetail && (
+                    <span className="text-[10px] opacity-75">({breakdown})</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Week selector pills for trips longer than 7 days */}
       {viewMode === "calendar" && weekChunks.length > 1 && (

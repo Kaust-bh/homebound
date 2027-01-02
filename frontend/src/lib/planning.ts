@@ -246,3 +246,89 @@ export function getDefaultTripDateRange(sem: SemesterInfo): { startDate: string;
     endDate: sem.endDate,
   };
 }
+
+export interface SubjectMissSummary {
+  subject: string;
+  subjectCode: string | null;
+  total: number;
+  lectures: number;
+  tutorials: number;
+  practicals: number;
+  assessments: number;
+  weightedPenalty: number;
+}
+
+/**
+ * Group missed sessions within a travel window by subject and count how many
+ * classes of each subject are missed, sorted by most-missed first.
+ */
+export function summarizeMissedBySubject(
+  missedSessions: Array<{
+    subject: string;
+    subject_code?: string | null;
+    session_type: string;
+    weight: number;
+  }>,
+): SubjectMissSummary[] {
+  if (!missedSessions || missedSessions.length === 0) return [];
+
+  const bySubject = new Map<string, SubjectMissSummary>();
+
+  for (const session of missedSessions) {
+    const cleanName = (session.subject || "").trim() || "Untitled Subject";
+    const key = cleanName.toLowerCase();
+    const cleanCode = session.subject_code ? session.subject_code.trim() : null;
+    const type = (session.session_type || "").trim().toLowerCase();
+    const weight = Number.isFinite(session.weight) ? session.weight : 0;
+
+    let entry = bySubject.get(key);
+    if (!entry) {
+      entry = {
+        subject: cleanName,
+        subjectCode: cleanCode || null,
+        total: 0,
+        lectures: 0,
+        tutorials: 0,
+        practicals: 0,
+        assessments: 0,
+        weightedPenalty: 0,
+      };
+      bySubject.set(key, entry);
+    } else if (!entry.subjectCode && cleanCode) {
+      entry.subjectCode = cleanCode;
+    }
+
+    entry.total += 1;
+    entry.weightedPenalty = Math.round((entry.weightedPenalty + weight) * 10) / 10;
+
+    if (type === "practical" || type === "lab") {
+      entry.practicals += 1;
+    } else if (type === "examination" || type === "quiz" || type === "assignment") {
+      entry.assessments += 1;
+    } else if (type === "tutorial") {
+      entry.tutorials += 1;
+    } else {
+      entry.lectures += 1;
+    }
+  }
+
+  return Array.from(bySubject.values()).sort(
+    (a, b) =>
+      b.total - a.total ||
+      b.weightedPenalty - a.weightedPenalty ||
+      a.subject.localeCompare(b.subject),
+  );
+}
+
+/**
+ * Format a compact per-type breakdown for a subject's missed classes
+ * (e.g. "2 lectures, 1 lab").
+ */
+export function formatSubjectMissBreakdown(item: SubjectMissSummary): string {
+  const parts: string[] = [];
+  if (item.lectures > 0) parts.push(`${item.lectures} ${item.lectures === 1 ? "lecture" : "lectures"}`);
+  if (item.tutorials > 0) parts.push(`${item.tutorials} ${item.tutorials === 1 ? "tutorial" : "tutorials"}`);
+  if (item.practicals > 0) parts.push(`${item.practicals} ${item.practicals === 1 ? "lab" : "labs"}`);
+  if (item.assessments > 0) parts.push(`${item.assessments} ${item.assessments === 1 ? "exam" : "exams"}`);
+  return parts.join(", ");
+}

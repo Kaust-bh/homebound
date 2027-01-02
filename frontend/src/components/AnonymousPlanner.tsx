@@ -51,8 +51,10 @@ import {
   formatIndianDate,
   formatIndianDateRange,
   formatIndianDateWithWeekday,
+  formatSubjectMissBreakdown,
   getDefaultTripDateRange,
   SemesterType,
+  summarizeMissedBySubject,
   TripPreferencesInput,
   validateTripPreferences,
 } from "@/lib/planning";
@@ -1322,6 +1324,7 @@ export function AnonymousPlanner() {
                     const totalLectures = rec.missed_lectures + rec.missed_tutorials;
                     const totalLabs = rec.missed_practicals;
                     const totalExams = rec.missed_assessments;
+                    const subjectCounts = summarizeMissedBySubject(rec.missed_sessions);
 
                     return (
                       <article
@@ -1392,6 +1395,58 @@ export function AnonymousPlanner() {
                               {rec.missed_sessions.length}
                             </strong>
                           </div>
+                        </div>
+
+                        {/* Per-subject missed class counts */}
+                        <div className="mt-3 rounded-xl border border-ink/8 bg-paper/60 p-3 dark:border-white/8 dark:bg-dark-subtle/50">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-ink/65 dark:text-dark-muted">
+                              Classes Missed per Subject
+                            </span>
+                            {subjectCounts.length > 0 && (
+                              <span className="text-[10px] font-semibold text-ink/60 dark:text-dark-muted">
+                                {subjectCounts.length}{" "}
+                                {subjectCounts.length === 1 ? "subject" : "subjects"}
+                              </span>
+                            )}
+                          </div>
+                          {subjectCounts.length === 0 ? (
+                            <p className="mt-1 text-xs font-medium text-forest dark:text-lime">
+                              Zero classes missed in this window.
+                            </p>
+                          ) : (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {subjectCounts.map((item) => {
+                                const breakdown = formatSubjectMissBreakdown(item);
+                                const pillTone =
+                                  item.assessments > 0
+                                    ? "border-rose-500/30 bg-rose-500/10 text-rose-900 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-200"
+                                    : item.practicals > 0
+                                    ? "border-amber-500/30 bg-amber-500/10 text-amber-950 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200"
+                                    : "border-ink/10 bg-white text-ink dark:border-white/10 dark:bg-dark-surface dark:text-dark-ink";
+                                const countTone =
+                                  item.assessments > 0
+                                    ? "bg-rose-500/20 text-rose-950 dark:bg-rose-400/25 dark:text-rose-100"
+                                    : item.practicals > 0
+                                    ? "bg-amber-500/20 text-amber-950 dark:bg-amber-400/25 dark:text-amber-100"
+                                    : "bg-forest/12 text-forest dark:bg-lime/20 dark:text-lime";
+                                return (
+                                  <span
+                                    key={item.subject}
+                                    title={`${item.subject}${item.subjectCode ? ` (${item.subjectCode})` : ""}: ${breakdown} · penalty ${item.weightedPenalty}`}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${pillTone}`}
+                                  >
+                                    <span>{item.subject}</span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${countTone}`}
+                                    >
+                                      {item.total}
+                                    </span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
                         {/* Mathematical Explanation */}
