@@ -174,11 +174,10 @@ export function FlightDiscovery({
     setValidationErrors([]);
   }
 
-  // Handle Skyscanner flight search navigation
-  async function handleSearchFlights(e?: React.MouseEvent) {
-    if (e) e.preventDefault();
-
-    const searchParams = {
+  // Compute validated Skyscanner URL reactively so the CTA is a native <a> link
+  // (avoids mobile Safari/Chrome popup blockers triggered by window.open after async await).
+  const currentSearchParams = useMemo(
+    () => ({
       origin,
       destination,
       outboundDate,
@@ -186,35 +185,40 @@ export function FlightDiscovery({
       cabinClass,
       market: "IN",
       currency: "INR",
-    };
+    }),
+    [origin, destination, outboundDate, returnDate, cabinClass],
+  );
 
-    const errors = validateFlightSearchParams(searchParams);
-    if (errors.length > 0) {
-      setValidationErrors(errors);
-      return;
-    }
+  const liveValidationErrors = useMemo(
+    () => validateFlightSearchParams(currentSearchParams),
+    [currentSearchParams],
+  );
+
+  const skyscannerUrl = useMemo(
+    () => (liveValidationErrors.length === 0 ? buildSkyscannerFlightUrl(currentSearchParams) : null),
+    [liveValidationErrors, currentSearchParams],
+  );
+
+  // Persist selected airports and dates non-blockingly when user clicks the link
+  function handleSkyscannerLinkClick() {
     setValidationErrors([]);
-
-    // Persist selected airports and dates to IndexedDB
-    if (semesterId) {
-      try {
-        await saveFlightPreferences(semesterId, institutionId, {
-          originAirport: origin,
-          destinationAirport: destination,
-          cabinClass,
-          lastSelectedDeparture: outboundDate,
-          lastSelectedReturn: returnDate,
-        });
-      } catch {
-        // Non-blocking persistence error
-      }
-    }
-
-    const skyscannerUrl = buildSkyscannerFlightUrl(searchParams);
-
-    // Open Skyscanner in a new secure tab
-    window.open(skyscannerUrl, "_blank", "noopener,noreferrer");
     setShowExternalWarning(false);
+
+    if (semesterId) {
+      void saveFlightPreferences(semesterId, institutionId, {
+        originAirport: origin,
+        destinationAirport: destination,
+        cabinClass,
+        lastSelectedDeparture: outboundDate,
+        lastSelectedReturn: returnDate,
+      }).catch(() => {
+        // Non-blocking persistence error
+      });
+    }
+  }
+
+  function handleInvalidSearchClick() {
+    setValidationErrors(liveValidationErrors);
   }
 
   // Calculate comparative deltas if edited
@@ -663,14 +667,27 @@ export function FlightDiscovery({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSearchFlights}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84] sm:w-auto"
-          >
-            <span>Search Flights on Skyscanner</span>
-            <ExternalLink size={16} />
-          </button>
+          {skyscannerUrl ? (
+            <a
+              href={skyscannerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleSkyscannerLinkClick}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84] sm:w-auto"
+            >
+              <span>Search Flights on Skyscanner</span>
+              <ExternalLink size={16} />
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleInvalidSearchClick}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84] sm:w-auto"
+            >
+              <span>Search Flights on Skyscanner</span>
+              <ExternalLink size={16} />
+            </button>
+          )}
         </div>
       </div>
     </section>

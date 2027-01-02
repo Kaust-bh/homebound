@@ -665,8 +665,8 @@ Compiler Design,CS3105,Friday,10:00,11:00,lecture,AB5 204,Dr. Rao,Section H,both
   const originInput = flightSection.getByLabel("Departure airport code");
   await expect(originInput).toHaveValue("BLR");
 
-  // 12. Test Skyscanner popup trigger
-  const searchBtn = flightSection.getByRole("button", { name: /Search Flights on Skyscanner/i });
+  // 12. Test Skyscanner external link trigger
+  const searchBtn = flightSection.getByRole("link", { name: /Search Flights on Skyscanner/i });
   await expect(searchBtn).toBeVisible();
 
   const popupPromise = page.waitForEvent("popup");

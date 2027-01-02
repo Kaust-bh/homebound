@@ -102,12 +102,73 @@ export default function PlanningPage() {
     "required_home_start" | "required_home_end" | "trip_duration_days" | "conflict_warnings" | "guidance"
   > | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
+  const resultsSectionRef = useRef<HTMLElement>(null);
   const detailsSectionRef = useRef<HTMLDivElement>(null);
 
   function handleViewDetails(rank: number) {
     setSelectedId(rank);
     requestAnimationFrame(() => {
       detailsSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }
+
+  function handleLoadHistoryRun(run: OptimizationHistoryRecord) {
+    const restoredRecommendations: AnonymousRecommendation[] = (run.recommendations || []).map(
+      (rec: Partial<AnonymousRecommendation>, index: number) => ({
+        rank: typeof rec.rank === "number" && rec.rank > 0 ? rec.rank : index + 1,
+        departure_date: rec.departure_date || run.earliest_departure,
+        return_date: rec.return_date || run.latest_return,
+        duration_days: rec.duration_days ?? run.duration_days,
+        missed_sessions: Array.isArray(rec.missed_sessions) ? rec.missed_sessions : [],
+        missed_lectures: rec.missed_lectures ?? 0,
+        missed_tutorials: rec.missed_tutorials ?? 0,
+        missed_practicals: rec.missed_practicals ?? 0,
+        missed_assessments: rec.missed_assessments ?? 0,
+        weighted_penalty: rec.weighted_penalty ?? 0,
+        hard_constraint_conflicts: Array.isArray(rec.hard_constraint_conflicts)
+          ? rec.hard_constraint_conflicts
+          : [],
+        eligible: rec.eligible ?? true,
+        explanation: rec.explanation || "",
+      }),
+    );
+
+    setResult({
+      calendar_id: calendar?.id || "saved-local-run",
+      calendar_name: calendar?.name || `${activeInstitution?.short_name || "MIT Manipal"} Academic Calendar`,
+      calendar_version: calendar?.version_number || 1,
+      start_date: run.earliest_departure,
+      end_date: run.latest_return,
+      windows_evaluated: run.windows_evaluated,
+      windows_rejected: run.windows_rejected,
+      recommendations: restoredRecommendations,
+    });
+
+    if (run.mode === "constrained") {
+      setConstrainedMeta({
+        required_home_start: run.earliest_departure,
+        required_home_end: run.latest_return,
+        trip_duration_days: run.duration_days,
+        conflict_warnings: run.conflict_warnings ?? [],
+        guidance: run.guidance ?? null,
+      });
+    } else {
+      setConstrainedMeta(null);
+    }
+
+    setSelectedId(restoredRecommendations[0]?.rank ?? null);
+    setCompareRanks([]);
+    setSavedRanks([]);
+    setActiveHistoryId(run.id);
+    setError("");
+    setFieldErrors([]);
+
+    requestAnimationFrame(() => {
+      resultsSectionRef.current?.scrollIntoView({
         behavior: "smooth",
         block: "start",
       });
@@ -261,8 +322,14 @@ export default function PlanningPage() {
             windows_evaluated: res.windows_evaluated,
             windows_rejected: res.windows_rejected,
             recommendations: res.recommendations,
+            mode: "constrained",
+            conflict_warnings: res.conflict_warnings ?? [],
+            guidance: res.guidance ?? null,
           });
           setHistory((cur) => [runRecord, ...cur]);
+          setActiveHistoryId(runRecord.id);
+        } else {
+          setActiveHistoryId(null);
         }
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "The optimization engine could not be reached.");
@@ -328,8 +395,12 @@ export default function PlanningPage() {
             windows_evaluated: res.windows_evaluated,
             windows_rejected: res.windows_rejected,
             recommendations: res.recommendations,
+            mode: "auto",
           });
           setHistory((cur) => [runRecord, ...cur]);
+          setActiveHistoryId(runRecord.id);
+        } else {
+          setActiveHistoryId(null);
         }
       }
     } catch (cause) {
@@ -870,7 +941,7 @@ export default function PlanningPage() {
 
               {/* Optimization Results */}
               {result && (
-                <section className="space-y-6">
+                <section ref={resultsSectionRef} className="scroll-mt-24 space-y-6">
                   <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/8 pb-3 dark:border-white/10">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1280,7 +1351,7 @@ export default function PlanningPage() {
                         Previous Planning Searches
                       </h2>
                       <p className="mt-0.5 text-xs text-ink/70 dark:text-dark-muted">
-                        Saved locally in your device history
+                        Saved locally on your device. Click any search to load its saved results.
                       </p>
                     </div>
                     <span className="text-xs text-ink/70 dark:text-dark-muted">
@@ -1289,27 +1360,58 @@ export default function PlanningPage() {
                   </div>
 
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    {history.slice(0, 6).map((h) => (
-                      <div
-                        key={h.id}
-                        className="rounded-2xl border border-ink/10 bg-white p-4 shadow-2xs dark:border-white/10 dark:bg-dark-surface"
-                      >
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-ink dark:text-dark-ink">
-                            {new Date(h.created_at).toLocaleDateString()}
-                          </span>
-                          <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold text-forest dark:bg-lime/20 dark:text-lime">
-                            {h.duration_days} days
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs text-ink/70 dark:text-dark-muted">
-                          {formatIndianDateRange(h.earliest_departure, h.latest_return)}
-                        </p>
-                        <p className="mt-2 text-xs font-semibold text-forest dark:text-lime">
-                          {h.recommendations.length} recommended window{h.recommendations.length === 1 ? "" : "s"}
-                        </p>
-                      </div>
-                    ))}
+                    {history.slice(0, 6).map((h) => {
+                      const isActiveRun = activeHistoryId === h.id;
+                      const topRec = h.recommendations?.[0];
+                      return (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => handleLoadHistoryRun(h)}
+                          className={`group rounded-2xl border bg-white p-4 text-left shadow-2xs transition hover:border-forest dark:bg-dark-surface dark:hover:border-lime ${
+                            isActiveRun
+                              ? "border-forest/60 ring-1 ring-forest/20 dark:border-lime/60 dark:ring-lime/20"
+                              : "border-ink/10 dark:border-white/10"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-ink dark:text-dark-ink">
+                              {new Date(h.created_at).toLocaleDateString()}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {isActiveRun && (
+                                <span className="rounded-full bg-forest px-2 py-0.5 text-[10px] font-bold text-lime">
+                                  Viewing
+                                </span>
+                              )}
+                              {h.mode === "constrained" && (
+                                <span className="rounded-full border border-forest/20 bg-forest/5 px-2 py-0.5 text-[10px] font-semibold text-forest dark:border-lime/25 dark:bg-lime/10 dark:text-lime">
+                                  Around Dates
+                                </span>
+                              )}
+                              <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold text-forest dark:bg-lime/20 dark:text-lime">
+                                {h.duration_days} {h.duration_days === 1 ? "day" : "days"}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="mt-1.5 text-xs text-ink/70 dark:text-dark-muted">
+                            {h.mode === "constrained" ? "Required home: " : ""}
+                            {formatIndianDateRange(h.earliest_departure, h.latest_return)}
+                          </p>
+                          <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-forest dark:text-lime">
+                              {h.recommendations.length} recommended window{h.recommendations.length === 1 ? "" : "s"}
+                              {topRec?.departure_date && topRec?.return_date
+                                ? ` · Best: ${formatIndianDate(topRec.departure_date)} – ${formatIndianDate(topRec.return_date)}`
+                                : ""}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-ink/60 transition group-hover:text-forest dark:text-dark-muted dark:group-hover:text-lime">
+                              View <ArrowRight size={12} />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </section>
               )}

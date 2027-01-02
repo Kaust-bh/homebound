@@ -82,6 +82,9 @@ export interface OptimizationHistoryRecord {
   windows_rejected: number;
   recommendations: any[];
   selected_rank?: number | null;
+  mode?: "auto" | "constrained";
+  conflict_warnings?: string[];
+  guidance?: string | null;
   created_at: string;
 }
 
