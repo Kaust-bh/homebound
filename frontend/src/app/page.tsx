@@ -29,7 +29,7 @@ const steps = [
     cta: "Open Planning",
     title: "Find your best travel windows & flights",
     detail:
-      "Compare top travel windows against the verified MIT Manipal Even Semester calendar, view missed classes in a weekly calendar, and search flights on Skyscanner.",
+      "Compare top travel windows or plan around fixed dates you must be home against the verified MIT Manipal Even Semester calendar, view missed classes in a weekly calendar, and search flights on Skyscanner.",
   },
 ];
 
@@ -40,9 +40,6 @@ export default function HomePage() {
 
       <section id="top" className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-16 pt-10 lg:grid-cols-[1.05fr_.95fr] lg:px-10 lg:pb-20 lg:pt-16">
         <div>
-          <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-forest/15 bg-white/70 px-3.5 py-2 text-xs font-medium text-forest dark:border-forest/30 dark:bg-dark-surface/80 dark:text-lime">
-            <span className="h-1.5 w-1.5 rounded-full bg-forest dark:bg-lime" /> MIT Manipal · Even Semester 2026–27
-          </div>
           <h1 className="max-w-2xl text-6xl font-semibold leading-[.98] tracking-[-.06em] sm:text-7xl lg:text-[5.7rem]">
             Go home.<br /><span className="text-forest dark:text-lime">Miss less.</span>
           </h1>

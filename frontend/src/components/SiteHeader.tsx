@@ -51,24 +51,24 @@ export function SiteHeader({ className = "" }: { className?: string }) {
 
   return (
     <header className={`border-b border-ink/8 bg-paper/80 backdrop-blur-md transition-colors dark:border-white/10 dark:bg-dark-bg/80 ${className}`}>
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4 lg:px-10">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3.5 sm:px-6 sm:py-4 lg:px-10">
         {/* Brand & Institution Badge */}
-        <div className="flex items-center gap-3">
-          <Link href="/" className="flex items-center gap-2.5 font-bold tracking-tight text-ink dark:text-dark-ink" aria-label="Homebound Home">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-forest text-lime shadow-xs">
-              <Plane size={18} strokeWidth={2.2} />
+        <div className="flex min-w-0 items-center gap-3">
+          <Link href="/" className="flex shrink-0 items-center gap-2 font-bold tracking-tight text-ink sm:gap-2.5 dark:text-dark-ink" aria-label="Homebound Home">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-forest text-lime shadow-xs sm:h-9 sm:w-9">
+              <Plane size={17} strokeWidth={2.2} />
             </span>
-            <span className="text-lg">homebound</span>
+            <span className="text-base sm:text-lg">homebound</span>
           </Link>
 
           {activeInstitution && (
             <Link
               href="/settings"
-              className="hidden items-center gap-1.5 rounded-full border border-forest/15 bg-forest/5 px-2.5 py-1 text-[11px] font-semibold text-forest transition hover:bg-forest/10 dark:border-lime/20 dark:bg-lime/10 dark:text-lime sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-forest/15 bg-forest/5 px-2.5 py-1 text-[11px] font-semibold text-forest transition hover:bg-forest/10 dark:border-lime/20 dark:bg-lime/10 dark:text-lime sm:inline-flex"
               title="MIT Manipal academic calendar status"
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   isVerified ? "bg-emerald-500" : "bg-amber-500"
                 }`}
               />
@@ -109,14 +109,14 @@ export function SiteHeader({ className = "" }: { className?: string }) {
         </div>
 
         {/* Mobile menu button and theme toggle */}
-        <div className="flex items-center gap-2 sm:hidden">
+        <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
           {activeInstitution && (
             <Link
               href="/settings"
-              className="inline-flex items-center gap-1 rounded-full border border-forest/15 bg-forest/5 px-2 py-0.5 text-[10px] font-semibold text-forest dark:border-lime/20 dark:bg-lime/10 dark:text-lime"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-forest/15 bg-forest/5 px-2.5 py-1 text-[10px] font-semibold leading-none text-forest dark:border-lime/20 dark:bg-lime/10 dark:text-lime"
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   isVerified ? "bg-emerald-500" : "bg-amber-500"
                 }`}
               />
@@ -127,7 +127,7 @@ export function SiteHeader({ className = "" }: { className?: string }) {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="rounded-xl p-2 text-ink/75 hover:bg-black/5 dark:text-dark-muted dark:hover:bg-white/5"
+            className="rounded-xl p-1.5 text-ink/75 hover:bg-black/5 dark:text-dark-muted dark:hover:bg-white/5"
             aria-label="Toggle menu"
           >
             {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
