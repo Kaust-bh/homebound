@@ -11,16 +11,16 @@ const steps = [
     cta: "Go to Upload",
     title: "Paste or upload your timetable",
     detail:
-      "Copy our AI extraction prompt into ChatGPT, Gemini, or Claude and paste the CSV text straight in — or upload your MIT Manipal PDF, XLSX, or CSV file.",
+      "Copy our AI extraction prompt into ChatGPT, Gemini, or Claude and paste the CSV text straight in, or upload your MIT Manipal PDF, XLSX, or CSV file.",
   },
   {
     number: "02",
-    tab: "Timetable Tab · Optional",
+    tab: "Timetable Tab",
     href: "/timetable",
     cta: "Open Timetable",
     title: "Review your weekly grid if you want",
     detail:
-      "Inspect your extracted classes on a visual weekly timetable, edit any session, or filter by Batch 1 / Batch 2 — or skip straight to Planning.",
+      "Inspect your extracted classes on a visual weekly timetable, edit any session, filter by Batch 1 / Batch 2, or head straight to Planning.",
   },
   {
     number: "03",
@@ -47,7 +47,7 @@ export default function HomePage() {
             Go home.<br /><span className="text-forest dark:text-lime">Miss less.</span>
           </h1>
           <p className="mt-7 max-w-lg text-lg leading-8 text-ink/65 dark:text-dark-muted">
-            Find the best travel dates to visit home while missing the fewest classes and labs. Start by adding your timetable — no signup or account required.
+            Find the best travel dates to visit home while missing the fewest classes and labs. Start by adding your timetable. No signup or account required.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-3.5">
             <Link

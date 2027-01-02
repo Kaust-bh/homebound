@@ -12,7 +12,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Homebound — Go home. Miss less.",
+  title: "Homebound | Go home. Miss less.",
   description: "Find the best travel dates to visit home while missing the fewest classes at MIT Manipal.",
   icons: {
     icon: [

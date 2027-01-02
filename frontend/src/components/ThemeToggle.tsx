@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Moon, Sun, SunMedium } from "lucide-react";
+import { Monitor, Moon, Smartphone, Sun } from "lucide-react";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -91,7 +91,8 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
         }`}
         title="Follow system setting"
       >
-        <SunMedium size={14} />
+        <Smartphone size={14} className="md:hidden" />
+        <Monitor size={14} className="hidden md:block" />
       </button>
 
       <button

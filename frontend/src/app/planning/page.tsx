@@ -704,7 +704,7 @@ export default function PlanningPage() {
                           {constrainedDuration < requiredHomeDays
                             ? `Increase trip duration to at least ${requiredHomeDays} days.`
                             : constrainedDuration === requiredHomeDays
-                            ? "Exact dates — 1 fixed window will be evaluated."
+                            ? "Exact dates: 1 fixed window will be evaluated."
                             : `${constrainedDuration - requiredHomeDays} flexible ${constrainedDuration - requiredHomeDays === 1 ? "day" : "days"} · up to ${constrainedDuration - requiredHomeDays + 1} candidate windows`}
                         </span>
                       </div>

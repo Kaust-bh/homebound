@@ -364,7 +364,7 @@ export function FlightDiscovery({
             >
               {COMMON_DESTINATION_AIRPORTS.map((airport) => (
                 <option key={airport.code} value={airport.code}>
-                  {airport.code} — {airport.city} ({airport.name})
+                  {airport.code} - {airport.city} ({airport.name})
                 </option>
               ))}
             </select>
