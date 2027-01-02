@@ -512,7 +512,7 @@ export default function PlanningPage() {
                           : "text-ink/70 hover:text-ink dark:text-dark-muted dark:hover:text-dark-ink"
                       }`}
                     >
-                      <Sparkles size={13} /> Automatic
+                      <Sparkles size={13} /> Find Best Travel Windows
                     </button>
                     <button
                       type="button"
