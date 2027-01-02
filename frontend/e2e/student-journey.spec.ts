@@ -521,8 +521,8 @@ Computer Networks Lab,CS3103,Wednesday,14:00,17:00,practical,Lab 3,Dr. Rao,Secti
     buffer: Buffer.from(sampleCsv),
   });
 
-  // Click continue to review
-  await page.getByRole("button", { name: /Continue to review/i }).click();
+  // Click Upload & Proceed
+  await page.getByRole("button", { name: /Upload & Proceed/i }).click();
 
   // 5. Lands on /timetable review grid
   await expect(page).toHaveURL(/\/timetable$/, { timeout: 10000 });
@@ -594,7 +594,7 @@ Compiler Design,CS3105,Friday,10:00,11:00,lecture,AB5 204,Dr. Rao,Section H,both
     mimeType: "text/csv",
     buffer: Buffer.from(sampleCsv),
   });
-  await page.getByRole("button", { name: /Continue to review/i }).click();
+  await page.getByRole("button", { name: /Upload & Proceed/i }).click();
   await expect(page).toHaveURL(/\/timetable$/, { timeout: 10000 });
   await page.getByRole("button", { name: /Confirm & Plan Travel/i }).click();
 

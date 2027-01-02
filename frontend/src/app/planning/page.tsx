@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -83,6 +83,17 @@ export default function PlanningPage() {
   const [optimizing, setOptimizing] = useState(false);
   const [result, setResult] = useState<AnonymousOptimizationResult | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const detailsSectionRef = useRef<HTMLDivElement>(null);
+
+  function handleViewDetails(rank: number) {
+    setSelectedId(rank);
+    requestAnimationFrame(() => {
+      detailsSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }
   const [compareRanks, setCompareRanks] = useState<number[]>([]);
   const [savedRanks, setSavedRanks] = useState<number[]>([]);
   const [history, setHistory] = useState<OptimizationHistoryRecord[]>([]);
@@ -754,7 +765,7 @@ export default function PlanningPage() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedId(rec.rank)}
+                                    onClick={() => handleViewDetails(rec.rank)}
                                     className="rounded-full bg-forest px-4 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84]"
                                   >
                                     Details
@@ -823,7 +834,7 @@ export default function PlanningPage() {
 
                       {/* Selected Window Breakdown & Calendar View */}
                       {selectedRecommendation && (
-                        <div className="space-y-6">
+                        <div ref={detailsSectionRef} className="scroll-mt-24 space-y-6">
                           <div className="rounded-2xl border border-ink/10 bg-white p-5 shadow-2xs dark:border-white/10 dark:bg-dark-surface sm:p-6">
                             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-ink/8 pb-4 dark:border-white/10">
                               <div>
