@@ -1,5 +1,5 @@
 import { SessionDraft } from "./extraction";
-import { TripPreferencesInput } from "./planning";
+import { ConstrainedTripInput, TripPreferencesInput } from "./planning";
 
 export interface CentralCalendarEvent {
   id: string;
@@ -62,6 +62,14 @@ export interface AnonymousOptimizationResult {
   recommendations: AnonymousRecommendation[];
 }
 
+export interface ConstrainedTripResult extends AnonymousOptimizationResult {
+  required_home_start: string;
+  required_home_end: string;
+  trip_duration_days: number;
+  conflict_warnings: string[];
+  guidance?: string | null;
+}
+
 export interface CalendarStatusResponse {
   institution_id: string;
   name: string;
@@ -88,6 +96,12 @@ async function parseResponseJson<T>(response: Response, defaultError: string): P
   if (!response.ok) {
     if (payload && typeof payload.detail === "string") {
       throw new Error(payload.detail);
+    }
+    if (payload && Array.isArray(payload.detail) && payload.detail.length > 0) {
+      const firstMsg = payload.detail[0]?.msg;
+      if (typeof firstMsg === "string" && firstMsg.trim()) {
+        throw new Error(firstMsg.replace(/^Value error,\s*/i, ""));
+      }
     }
     if (response.status === 413) {
       throw new Error("Files must be 10 MB or smaller.");
@@ -144,13 +158,8 @@ export async function extractTimetableStateless(
   }>(response, "Could not parse timetable.");
 }
 
-export async function optimizeAnonymous(
-  sessions: SessionDraft[],
-  preferences: TripPreferencesInput,
-  institutionId: string = "mit_manipal",
-): Promise<AnonymousOptimizationResult> {
-  // Convert verified SessionDrafts to domain format expected by backend
-  const payloadSessions = sessions.map((s) => ({
+function serializeSessions(sessions: SessionDraft[], institutionId: string) {
+  return sessions.map((s) => ({
     id: s.id,
     subject: s.subject?.trim() || "Untitled Class",
     subject_code: s.subject_code?.trim() || null,
@@ -170,6 +179,15 @@ export async function optimizeAnonymous(
     course_type: s.course_type || null,
     institution_id: s.institution_id || institutionId,
   }));
+}
+
+export async function optimizeAnonymous(
+  sessions: SessionDraft[],
+  preferences: TripPreferencesInput,
+  institutionId: string = "mit_manipal",
+): Promise<AnonymousOptimizationResult> {
+  // Convert verified SessionDrafts to domain format expected by backend
+  const payloadSessions = serializeSessions(sessions, institutionId);
 
   const response = await fetch(`${apiBase}/api/optimize/anonymous`, {
     method: "POST",
@@ -202,6 +220,46 @@ export async function optimizeAnonymous(
   } as AnonymousOptimizationResult;
 }
 
+export async function planConstrainedTrip(
+  sessions: SessionDraft[],
+  input: ConstrainedTripInput,
+  institutionId: string = "mit_manipal",
+): Promise<ConstrainedTripResult> {
+  const payloadSessions = serializeSessions(sessions, institutionId);
+
+  const response = await fetch(`${apiBase}/api/plan-constrained-trip`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      institution: institutionId,
+      sessions: payloadSessions,
+      required_home_start: input.required_home_start,
+      required_home_end: input.required_home_end,
+      trip_duration_days: input.trip_duration_days,
+      excluded_dates: input.excluded_dates,
+      block_on_exams: input.block_on_exams,
+      student_subgroup: input.student_subgroup || null,
+      student_section: input.student_section || null,
+      student_lab_batch: input.student_lab_batch || null,
+      max_results: 5,
+      overrides: [],
+    }),
+  });
+
+  const data = await parseResponseJson<ConstrainedTripResult>(
+    response,
+    "Could not calculate optimal travel dates around your required home stay.",
+  );
+  return {
+    ...data,
+    conflict_warnings: data.conflict_warnings ?? [],
+    recommendations: (data.recommendations ?? []).map((rec: Omit<AnonymousRecommendation, "rank">, index: number) => ({
+      ...rec,
+      rank: index + 1,
+    })),
+  } as ConstrainedTripResult;
+}
+
 export async function evaluateDatesAnonymous(
   sessions: SessionDraft[],
   departureDate: string,
@@ -209,26 +267,7 @@ export async function evaluateDatesAnonymous(
   preferences?: Partial<TripPreferencesInput>,
   institutionId: string = "mit_manipal",
 ): Promise<AnonymousRecommendation> {
-  const payloadSessions = sessions.map((s) => ({
-    id: s.id,
-    subject: s.subject?.trim() || "Untitled Class",
-    subject_code: s.subject_code?.trim() || null,
-    session_type: s.session_type || "lecture",
-    start_time: s.start_time?.length === 5 ? `${s.start_time}:00` : s.start_time,
-    end_time: s.end_time?.length === 5 ? `${s.end_time}:00` : s.end_time,
-    day: s.day || null,
-    date: s.date || null,
-    room: s.room?.trim() || null,
-    faculty: s.faculty?.trim() || null,
-    batch: s.batch?.trim() || null,
-    parent_section: s.parent_section?.trim() || null,
-    subgroup: s.subgroup?.trim() || null,
-    lab_batch: s.lab_batch || null,
-    original_subgroup: s.original_subgroup?.trim() || null,
-    raw_slot: s.raw_slot || null,
-    course_type: s.course_type || null,
-    institution_id: s.institution_id || institutionId,
-  }));
+  const payloadSessions = serializeSessions(sessions, institutionId);
 
   const response = await fetch(`${apiBase}/api/optimize/evaluate-dates`, {
     method: "POST",

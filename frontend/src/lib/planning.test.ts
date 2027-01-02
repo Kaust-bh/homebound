@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countInclusiveDays,
   DEFAULT_EVEN_SEMESTER_LATEST_RETURN,
   detectSemester,
   enumerateDates,
@@ -9,6 +10,7 @@ import {
   formatSubjectMissBreakdown,
   getDefaultTripDateRange,
   summarizeMissedBySubject,
+  validateConstrainedTrip,
   validateTripPreferences,
 } from "./planning";
 
@@ -172,5 +174,54 @@ describe("summarizeMissedBySubject", () => {
     ]);
 
     expect(summary.map((s) => s.subject)).toEqual(["Networks Lab", "Algorithms", "Web Tech"]);
+  });
+});
+
+describe("Plan Around My Dates validation", () => {
+  it("counts inclusive calendar days accurately", () => {
+    expect(countInclusiveDays("2027-02-03", "2027-02-04")).toBe(2);
+    expect(countInclusiveDays("2027-02-02", "2027-02-06")).toBe(5);
+    expect(countInclusiveDays("2027-02-03", "2027-02-03")).toBe(1);
+    expect(countInclusiveDays("2027-02-05", "2027-02-03")).toBe(0);
+  });
+
+  it("accepts valid constrained trip inputs inside calendar bounds", () => {
+    expect(
+      validateConstrainedTrip(
+        {
+          required_home_start: "2027-02-03",
+          required_home_end: "2027-02-04",
+          trip_duration_days: 5,
+          excluded_dates: [],
+          block_on_exams: true,
+        },
+        { startDate: "2026-07-18", endDate: "2027-06-26" },
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects duration shorter than required home stay, reversed dates, and out-of-calendar dates", () => {
+    const shortErrors = validateConstrainedTrip({
+      required_home_start: "2027-02-03",
+      required_home_end: "2027-02-07",
+      trip_duration_days: 3,
+      excluded_dates: [],
+      block_on_exams: true,
+    });
+    expect(shortErrors).toEqual([
+      "Trip duration (3 days) cannot be shorter than your required home stay (5 days).",
+    ]);
+
+    const boundsErrors = validateConstrainedTrip(
+      {
+        required_home_start: "2028-01-05",
+        required_home_end: "2028-01-04",
+        trip_duration_days: 0,
+        excluded_dates: ["2028-01-05", "2028-01-05"],
+        block_on_exams: true,
+      },
+      { startDate: "2026-07-18", endDate: "2027-06-26" },
+    );
+    expect(boundsErrors).toHaveLength(4);
   });
 });

@@ -9,6 +9,71 @@ export type TripPreferencesInput = {
   student_lab_batch?: "1" | "2" | null;
 };
 
+export type ConstrainedTripInput = {
+  required_home_start: string;
+  required_home_end: string;
+  trip_duration_days: number;
+  excluded_dates: string[];
+  block_on_exams: boolean;
+  student_subgroup?: string | null;
+  student_section?: string | null;
+  student_lab_batch?: "1" | "2" | null;
+};
+
+export function countInclusiveDays(start: string, end: string): number {
+  const first = Date.parse(`${start}T00:00:00Z`);
+  const last = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return 0;
+  return Math.floor((last - first) / 86400000) + 1;
+}
+
+export function validateConstrainedTrip(
+  value: ConstrainedTripInput,
+  calendarBounds?: { startDate: string; endDate: string },
+): string[] {
+  const errors: string[] = [];
+  if (
+    !Number.isInteger(value.trip_duration_days) ||
+    value.trip_duration_days < 1 ||
+    value.trip_duration_days > 21
+  ) {
+    errors.push("Trip duration must be between 1 and 21 calendar days.");
+  }
+
+  const start = Date.parse(`${value.required_home_start}T00:00:00Z`);
+  const end = Date.parse(`${value.required_home_end}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    errors.push("Choose valid required home start and end dates.");
+  } else {
+    if (end < start) {
+      errors.push("Required home end date must be on or after the start date.");
+    } else {
+      const requiredDays = Math.floor((end - start) / 86400000) + 1;
+      if (Number.isInteger(value.trip_duration_days) && value.trip_duration_days < requiredDays) {
+        errors.push(
+          `Trip duration (${value.trip_duration_days} ${value.trip_duration_days === 1 ? "day" : "days"}) cannot be shorter than your required home stay (${requiredDays} ${requiredDays === 1 ? "day" : "days"}).`,
+        );
+      }
+    }
+
+    if (
+      calendarBounds &&
+      (value.required_home_start < calendarBounds.startDate ||
+        value.required_home_end > calendarBounds.endDate)
+    ) {
+      errors.push(
+        `Select required home dates inside the academic calendar (${formatIndianDateRange(calendarBounds.startDate, calendarBounds.endDate)}).`,
+      );
+    }
+  }
+
+  if (new Set(value.excluded_dates).size !== value.excluded_dates.length) {
+    errors.push("Remove duplicate excluded dates.");
+  }
+
+  return errors;
+}
+
 export function validateTripPreferences(value: TripPreferencesInput): string[] {
   const errors: string[] = [];
   if (!Number.isInteger(value.duration_days) || value.duration_days < 2 || value.duration_days > 21) {

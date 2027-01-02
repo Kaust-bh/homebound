@@ -236,3 +236,65 @@ class AnonymousOptimizationResponse(BaseModel):
     windows_evaluated: int
     windows_rejected: int
     recommendations: list[Recommendation]
+
+
+class ConstrainedTripRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    institution: Optional[str] = "mit_manipal"
+    sessions: list[AcademicSession] = Field(default_factory=list)
+    required_home_start: date
+    required_home_end: date
+    trip_duration_days: int = Field(ge=1, le=21)
+    excluded_dates: list[date] = Field(default_factory=list)
+    block_on_exams: bool = True
+    max_results: int = Field(default=5, ge=1, le=5)
+    student_subgroup: Optional[str] = None
+    student_section: Optional[str] = None
+    student_lab_batch: Optional[Literal["1", "2"]] = None
+    overrides: list[ScheduleOverride] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_student_preferences(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+
+        student_subgroup = data.get("student_subgroup")
+        student_lab_batch = data.get("student_lab_batch")
+
+        if isinstance(student_lab_batch, str):
+            lb_str = student_lab_batch.strip().lower()
+            if lb_str in ("1", "batch 1", "b1"):
+                data["student_lab_batch"] = "1"
+            elif lb_str in ("2", "batch 2", "b2"):
+                data["student_lab_batch"] = "2"
+            else:
+                data["student_lab_batch"] = None
+
+        if student_subgroup and isinstance(student_subgroup, str) and not data.get("student_lab_batch"):
+            import re
+            m = re.search(r"\b[A-Z]?([12])\b|\bbatch\s*[:#-]?\s*([12])\b", student_subgroup.strip(), re.IGNORECASE)
+            if m:
+                data["student_lab_batch"] = m.group(1) or m.group(2)
+
+        return data
+
+    @model_validator(mode="after")
+    def validate_constrained_dates(self) -> ConstrainedTripRequest:
+        if self.required_home_end < self.required_home_start:
+            raise ValueError("required_home_end must be on or after required_home_start")
+        required_days = (self.required_home_end - self.required_home_start).days + 1
+        if self.trip_duration_days < required_days:
+            raise ValueError(
+                f"trip_duration_days ({self.trip_duration_days}) must be at least the required home stay length ({required_days} days)"
+            )
+        return self
+
+
+class ConstrainedTripResponse(AnonymousOptimizationResponse):
+    required_home_start: date
+    required_home_end: date
+    trip_duration_days: int
+    conflict_warnings: list[str] = Field(default_factory=list)
+    guidance: Optional[str] = None

@@ -4,6 +4,7 @@ import {
   extractTimetableStateless,
   fetchCurrentCalendar,
   optimizeAnonymous,
+  planConstrainedTrip,
 } from "./anonymous";
 
 describe("anonymous travel planning client", () => {
@@ -171,5 +172,96 @@ describe("anonymous travel planning client", () => {
     } as unknown as Response);
     await expect(fetchCurrentCalendar()).rejects.toThrow("Homebound server is waking up or temporarily unavailable");
     fetch502.mockRestore();
+  });
+
+  it("submits constrained trip request to /api/plan-constrained-trip and handles Pydantic 422 detail lists", async () => {
+    const mockConstrainedResponse = {
+      calendar_id: "mit-manipal-2027-even",
+      calendar_name: "MIT Manipal Academic Calendar 2026–2027",
+      calendar_version: 1,
+      start_date: "2026-07-18",
+      end_date: "2027-06-26",
+      required_home_start: "2027-02-03",
+      required_home_end: "2027-02-04",
+      trip_duration_days: 5,
+      windows_evaluated: 4,
+      windows_rejected: 0,
+      conflict_warnings: [],
+      guidance: null,
+      recommendations: [
+        {
+          departure_date: "2027-02-03",
+          return_date: "2027-02-07",
+          duration_days: 5,
+          missed_sessions: [],
+          missed_lectures: 2,
+          missed_tutorials: 0,
+          missed_practicals: 1,
+          missed_assessments: 0,
+          weighted_penalty: 6,
+          hard_constraint_conflicts: [],
+          eligible: true,
+          explanation: "Misses 2 lecture(s), 1 practical(s); weighted academic penalty is 6. Lower is better.",
+        },
+      ],
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => mockConstrainedResponse,
+    } as Response);
+
+    const res = await planConstrainedTrip(
+      [
+        {
+          id: "s-1",
+          subject: "Operating Systems",
+          session_type: "lecture",
+          day: "wednesday",
+          start_time: "09:00",
+          end_time: "10:00",
+          warnings: [],
+        },
+      ],
+      {
+        required_home_start: "2027-02-03",
+        required_home_end: "2027-02-04",
+        trip_duration_days: 5,
+        excluded_dates: [],
+        block_on_exams: true,
+        student_lab_batch: "1",
+      },
+    );
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/plan-constrained-trip"),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(res.recommendations[0].rank).toBe(1);
+    expect(res.required_home_start).toBe("2027-02-03");
+    expect(res.trip_duration_days).toBe(5);
+    fetchSpy.mockRestore();
+
+    const fetch422 = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({
+        detail: [
+          { msg: "Value error, trip_duration_days (3) must be at least the required home stay length (5 days)" },
+        ],
+      }),
+    } as unknown as Response);
+
+    await expect(
+      planConstrainedTrip([], {
+        required_home_start: "2027-02-03",
+        required_home_end: "2027-02-07",
+        trip_duration_days: 3,
+        excluded_dates: [],
+        block_on_exams: true,
+      }),
+    ).rejects.toThrow("trip_duration_days (3) must be at least the required home stay length (5 days)");
+    fetch422.mockRestore();
   });
 });

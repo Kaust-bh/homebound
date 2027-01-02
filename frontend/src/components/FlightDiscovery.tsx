@@ -245,7 +245,7 @@ export function FlightDiscovery({
   return (
     <section
       aria-label="Flight Discovery"
-      className="mt-8 rounded-3xl border border-forest/20 bg-linear-to-b from-forest/[0.04] to-transparent p-6 shadow-xs dark:border-lime/20 dark:from-lime/[0.03] sm:p-8"
+      className="flex h-full flex-col rounded-2xl border border-forest/20 bg-white p-5 shadow-2xs dark:border-lime/20 dark:bg-dark-surface sm:p-6"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ink/8 pb-5 dark:border-white/10">
@@ -654,22 +654,24 @@ export function FlightDiscovery({
       )}
 
       {/* Action Button & Disclosure */}
-      <div className="mt-8 flex flex-col items-center justify-between gap-4 border-t border-ink/8 pt-6 sm:flex-row dark:border-white/10">
-        <div className="flex items-center gap-2 text-xs text-ink/65 dark:text-dark-muted">
-          <Info size={15} className="shrink-0 text-forest dark:text-lime" />
-          <span>
-            You will be redirected to Skyscanner in a new tab. Homebound never books flights or collects payment.
-          </span>
-        </div>
+      <div className="mt-auto pt-6">
+        <div className="flex flex-col items-center justify-between gap-4 border-t border-ink/8 pt-5 sm:flex-row dark:border-white/10">
+          <div className="flex items-center gap-2 text-xs text-ink/65 dark:text-dark-muted">
+            <Info size={15} className="shrink-0 text-forest dark:text-lime" />
+            <span>
+              You will be redirected to Skyscanner in a new tab. Homebound never books flights or collects payment.
+            </span>
+          </div>
 
-        <button
-          type="button"
-          onClick={handleSearchFlights}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84] sm:w-auto"
-        >
-          <span>Search Flights on Skyscanner</span>
-          <ExternalLink size={16} />
-        </button>
+          <button
+            type="button"
+            onClick={handleSearchFlights}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-forest px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1b3f32] dark:bg-lime dark:text-dark-bg dark:hover:bg-[#c8ed84] sm:w-auto"
+          >
+            <span>Search Flights on Skyscanner</span>
+            <ExternalLink size={16} />
+          </button>
+        </div>
       </div>
     </section>
   );

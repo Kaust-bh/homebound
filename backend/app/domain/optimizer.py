@@ -7,6 +7,7 @@ from typing import Iterable
 from app.domain.models import (
     AcademicEvent,
     AcademicSession,
+    DEFAULT_SESSION_WEIGHTS,
     EventType,
     MissedSession,
     OptimizationRequest,
@@ -323,6 +324,142 @@ def optimize(request: OptimizationRequest) -> OptimizationResponse:
         recommendations=eligible_windows[: prefs.max_results],
         windows_evaluated=evaluated,
         windows_rejected=rejected,
+    )
+
+
+def optimize_constrained_trip(
+    semester: Semester,
+    required_home_start: date,
+    required_home_end: date,
+    trip_duration_days: int,
+    overrides: Iterable[ScheduleOverride] = (),
+    excluded_dates: Iterable[date] = (),
+    block_on_exams: bool = True,
+    max_results: int = 5,
+    student_subgroup: Optional[str] = None,
+    student_section: Optional[str] = None,
+    student_lab_batch: Optional[str] = None,
+    weights: Optional[dict[SessionType, float]] = None,
+) -> tuple[OptimizationResponse, list[str], Optional[str]]:
+    """Find top travel windows of fixed duration that fully contain [required_home_start, required_home_end].
+
+    Reuses generate_occurrences(), filter_candidate_events(), evaluate_interval(), and DEFAULT_SESSION_WEIGHTS
+    so scoring is 100% consistent with automatic optimization.
+    """
+    required_days = (required_home_end - required_home_start).days + 1
+    if required_home_end < required_home_start:
+        raise ValueError("required_home_end must be on or after required_home_start")
+    if trip_duration_days < required_days:
+        raise ValueError(
+            f"trip_duration_days ({trip_duration_days}) must be at least the required home stay length ({required_days} days)"
+        )
+
+    effective_weights = dict(DEFAULT_SESSION_WEIGHTS)
+    if weights is not None:
+        effective_weights.update(weights)
+
+    # Window [departure, departure + (D - 1)] must contain [required_home_start, required_home_end]
+    # and stay within [semester.start_date, semester.end_date].
+    earliest_dep = max(semester.start_date, required_home_end - timedelta(days=trip_duration_days - 1))
+    latest_dep = min(required_home_start, semester.end_date - timedelta(days=trip_duration_days - 1))
+
+    if latest_dep < earliest_dep:
+        guidance = (
+            f"No {trip_duration_days}-day travel window containing {required_home_start.isoformat()} to "
+            f"{required_home_end.isoformat()} fits inside the academic calendar "
+            f"({semester.start_date.isoformat()} to {semester.end_date.isoformat()}). "
+            "Try shortening your trip duration or adjusting your required home dates."
+        )
+        return (
+            OptimizationResponse(recommendations=[], windows_evaluated=0, windows_rejected=0),
+            [],
+            guidance,
+        )
+
+    occurrences = generate_occurrences(
+        semester,
+        overrides,
+        student_subgroup=student_subgroup,
+        student_section=student_section,
+        student_lab_batch=student_lab_batch,
+    )
+    candidate_events = filter_candidate_events(semester.events)
+    excluded_set = set(excluded_dates)
+
+    ranked: list[Recommendation] = []
+    evaluated = rejected = excluded_skipped = 0
+    conflict_titles: set[str] = set()
+
+    for departure in _dates_between(earliest_dep, latest_dep):
+        return_date = departure + timedelta(days=trip_duration_days - 1)
+        interval_dates = set(_dates_between(departure, return_date))
+        if interval_dates.intersection(excluded_set):
+            excluded_skipped += 1
+            continue
+
+        evaluated += 1
+        rec = evaluate_interval(
+            departure=departure,
+            return_date=return_date,
+            occurrences=occurrences,
+            candidate_events=candidate_events,
+            weights=effective_weights,
+            block_on_exams=block_on_exams,
+        )
+        for conflict in rec.hard_constraint_conflicts:
+            conflict_titles.add(conflict)
+        if not block_on_exams:
+            for ms in rec.missed_sessions:
+                if ms.session_type == SessionType.EXAMINATION:
+                    conflict_titles.add(ms.subject)
+        if not rec.eligible:
+            rejected += 1
+        ranked.append(rec)
+
+    eligible_windows = [window for window in ranked if window.eligible]
+    # Primary: lowest weighted penalty.
+    # Tie-breakers: fewer practicals -> fewer quizzes/assessments -> fewer total missed classes -> earliest dates.
+    eligible_windows.sort(
+        key=lambda item: (
+            item.weighted_penalty,
+            item.missed_practicals,
+            item.missed_assessments,
+            len(item.missed_sessions),
+            item.departure_date,
+            item.return_date,
+        )
+    )
+
+    sorted_conflicts = sorted(conflict_titles)
+    guidance: Optional[str] = None
+    if not eligible_windows:
+        if evaluated == 0 and excluded_skipped > 0:
+            guidance = (
+                f"All {excluded_skipped} possible {trip_duration_days}-day window(s) covering "
+                f"{required_home_start.isoformat()} to {required_home_end.isoformat()} overlap your excluded dates. "
+                "Remove conflicting excluded dates or adjust your trip duration."
+            )
+        elif rejected > 0 and sorted_conflicts:
+            guidance = (
+                f"Every {trip_duration_days}-day travel window containing {required_home_start.isoformat()} to "
+                f"{required_home_end.isoformat()} overlaps an examination ({', '.join(sorted_conflicts)}). "
+                "Turn off 'Avoid Examinations' to inspect the exact academic impact, or adjust your required home dates."
+            )
+        else:
+            guidance = (
+                f"No eligible {trip_duration_days}-day travel window could be found covering "
+                f"{required_home_start.isoformat()} to {required_home_end.isoformat()}. "
+                "Try adjusting your required home dates or trip duration."
+            )
+
+    return (
+        OptimizationResponse(
+            recommendations=eligible_windows[:max_results],
+            windows_evaluated=evaluated,
+            windows_rejected=rejected,
+        ),
+        sorted_conflicts,
+        guidance,
     )
 
 

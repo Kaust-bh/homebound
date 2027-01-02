@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.api.schemas import (
     AnonymousOptimizationRequest,
     AnonymousOptimizationResponse,
+    ConstrainedTripRequest,
+    ConstrainedTripResponse,
     DateEvaluationRequest,
 )
 from app.db.session import get_db
@@ -23,7 +25,13 @@ from app.domain.models import (
     StudentImpact,
     Weekday,
 )
-from app.domain.optimizer import evaluate_interval, filter_candidate_events, generate_occurrences, optimize
+from app.domain.optimizer import (
+    evaluate_interval,
+    filter_candidate_events,
+    generate_occurrences,
+    optimize,
+    optimize_constrained_trip,
+)
 from app.services.calendar_service import get_active_central_calendar
 from app.services.extraction.adapters import detect_institution_format, get_adapter
 from app.services.extraction.files import MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS, DocumentError, parse_document
@@ -239,3 +247,80 @@ def evaluate_dates_route(
     )
 
     return recommendation
+
+
+@router.post("/plan-constrained-trip", response_model=ConstrainedTripResponse, status_code=status.HTTP_200_OK)
+def plan_constrained_trip_route(
+    payload: ConstrainedTripRequest,
+    db: Session = Depends(get_db),
+) -> ConstrainedTripResponse:
+    """Find top travel windows of a fixed duration that fully contain required home dates."""
+    target_institution = (payload.institution or "mit_manipal").lower().strip()
+    inst_meta = get_institution(target_institution)
+
+    if inst_meta and inst_meta.calendar_status != CalendarVerificationStatus.VERIFIED:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Academic calendar verification pending for {inst_meta.short_name}. Travel window optimization will be enabled once authoritative academic dates are verified.",
+        )
+
+    if not payload.sessions:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Timetable data is required. Please upload or add your weekly timetable before planning.",
+        )
+
+    calendar = get_active_central_calendar(db, target_institution)
+    if not calendar:
+        display_name = inst_meta.short_name if inst_meta else target_institution
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Planning is unavailable because no verified academic calendar is currently published for {display_name}.",
+        )
+
+    if payload.required_home_start < calendar.start_date or payload.required_home_end > calendar.end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Required home dates must fall within the academic calendar dates ({calendar.start_date} to {calendar.end_date}).",
+        )
+
+    calendar_events = _map_central_calendar_events(calendar)
+
+    semester_domain = Semester(
+        id=calendar.id,
+        name=calendar.name,
+        start_date=calendar.start_date,
+        end_date=calendar.end_date,
+        sessions=payload.sessions,
+        events=calendar_events,
+    )
+
+    opt_response, conflict_warnings, guidance = optimize_constrained_trip(
+        semester=semester_domain,
+        required_home_start=payload.required_home_start,
+        required_home_end=payload.required_home_end,
+        trip_duration_days=payload.trip_duration_days,
+        overrides=payload.overrides,
+        excluded_dates=payload.excluded_dates,
+        block_on_exams=payload.block_on_exams,
+        max_results=payload.max_results,
+        student_subgroup=payload.student_subgroup,
+        student_section=payload.student_section,
+        student_lab_batch=payload.student_lab_batch,
+    )
+
+    return ConstrainedTripResponse(
+        calendar_id=calendar.id,
+        calendar_name=calendar.name,
+        calendar_version=calendar.version_number,
+        start_date=calendar.start_date,
+        end_date=calendar.end_date,
+        windows_evaluated=opt_response.windows_evaluated,
+        windows_rejected=opt_response.windows_rejected,
+        recommendations=opt_response.recommendations,
+        required_home_start=payload.required_home_start,
+        required_home_end=payload.required_home_end,
+        trip_duration_days=payload.trip_duration_days,
+        conflict_warnings=conflict_warnings,
+        guidance=guidance,
+    )

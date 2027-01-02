@@ -113,7 +113,7 @@ class ProcessRateLimiter:
         peer = request.client.host if request.client else "unknown"
         if path.startswith("/api/upload/") or path.startswith("/api/timetable/extract"):
             group, limit = "upload", self._upload
-        elif path.endswith("/optimize") or "/optimize" in path:
+        elif path.endswith("/optimize") or "/optimize" in path or path == "/api/plan-constrained-trip":
             group, limit = "optimization", self._optimization
         else:
             group, limit = "api", self._generic
